@@ -167,3 +167,7 @@ The list item's title (the VoiceOver summary, e.g. "2 of 15 services with proble
 ## 2026-11-15-catalog-120
 
 The built-in list grows from 68 to 123 pages and gets a Payments, commerce group. Every address was checked live with `scripts/services-doc.py` before it went in; pages whose `summary.json` is blocked for non-browser clients (Datadog) or does not answer (Character.AI, Clarifai) were left out. Pages added to the list appear unchecked for existing installs.
+
+## 2026-11-29-claude-md
+
+Added `CLAUDE.md` with the macOS menu pitfalls (retro candidates 45, 67, 77): `NSMenuItem.image` not drawn on 27.2, key equivalents reaching only ordinary items (twin items stay untitled), view-item titles widening the menu. Detail stays in the entries above.
