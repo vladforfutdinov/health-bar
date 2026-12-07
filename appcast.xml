@@ -3,17 +3,29 @@
     <channel>
         <title>HealthBar</title>
         <item>
-            <title>0.3.9</title>
-            <pubDate>Mon, 07 Dec 2026 15:06:28 +0000</pubDate>
-            <sparkle:version>61</sparkle:version>
-            <sparkle:shortVersionString>0.3.9</sparkle:shortVersionString>
+            <title>0.4.0</title>
+            <pubDate>Mon, 07 Dec 2026 17:20:33 +0000</pubDate>
+            <sparkle:version>63</sparkle:version>
+            <sparkle:shortVersionString>0.4.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <description><![CDATA[<h2>Services</h2>
 <ul>
-<li><strong>54 more built-in status pages</strong>, 113 in all, and a new <em>Payments, commerce</em> group: Stripe, Plaid, Coinbase, Shopify, Squarespace. Among the others: Notion, Atlassian, Snowflake, Elastic, LaunchDarkly, Cerebras, Runway, Stability AI. They appear unchecked; check the ones you use in Settings.</li>
+<li><strong>AWS, Google Cloud, Firebase, Google Workspace and Oracle Cloud</strong>, read from the providers' own status feeds. They show the current status, and all but Oracle Cloud the open incidents; there is no uptime strip. An AWS event with no update for 7 days stays in the tooltip but no longer colours the service.</li>
+<li>Also new in the list: Akamai, OVH Public Cloud, IONOS Cloud, UpCloud, STACKIT. All new pages appear unchecked; check the ones you use in Settings.</li>
+</ul>
+<h2>Settings</h2>
+<ul>
+<li><strong>Filter by name</strong> above the services list. Escape clears it.</li>
+<li>Click a group to fold or unfold it; double-click a service to edit it. A click anywhere on a row selects it, and a click on a service's name no longer switches its checkbox.</li>
+<li>The selected service or group now moves with <strong>⌘↑ / ⌘↓</strong> (was ⌥⌘↑ / ⌥⌘↓).</li>
+</ul>
+<h2>Fixes</h2>
+<ul>
+<li>With VoiceOver on, Space on a service in Settings checks it instead of opening its edit sheet.</li>
+<li>Space no longer switches a selected service hidden inside a folded group.</li>
 </ul>]]></description>
-            <enclosure url="https://github.com/vladforfutdinov/health-bar/releases/download/v0.3.9/HealthBar.zip" length="1636673" type="application/octet-stream" sparkle:edSignature="SCar4cOTfeVDDzviIU29LNItknrSqY+k7TFkslKyeixZpmWTE3LcLn/8kBF+BRM7Sm8qxDDkd0fjHsSnjb8vCw=="/>
+            <enclosure url="https://github.com/vladforfutdinov/health-bar/releases/download/v0.4.0/HealthBar.zip" length="1693224" type="application/octet-stream" sparkle:edSignature="rtmUgbss8U+5PEy2xmoZxGo3gkN/3CnQds6UfSxN30Vy4f7maEnQ6Jyl+WONlipmh5cSYlwMOVZybdZ+ic4ABg=="/>
         </item>
     </channel>
 </rss>
