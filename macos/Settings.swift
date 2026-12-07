@@ -304,7 +304,7 @@ struct SettingsView: View {
             .focused($listFocused)
             .onDeleteCommand(perform: deleteSelected)
             .contextMenu(forSelectionType: String.self, menu: { _ in }, primaryAction: { rows in
-                guard let row = rows.first, row.hasPrefix("s:") else { return }
+                guard let row = rows.first else { return }
                 selection = row
                 editSelected()
             })

@@ -197,3 +197,7 @@ In Settings a click anywhere on a group's name row folds or unfolds it, not only
 ## 2026-12-07-move-shortcut
 
 The selected service or group in Settings moves with ⌘↑/↓ instead of ⌥⌘↑/↓, as in Things.
+
+## 2026-12-07-group-clicks-macos-27
+
+In v0.4.0 a click on a group did nothing on macOS 27: there the mouse-up after a click in the list comes to `SettingsWindow.sendEvent` as its own event, while on 26 the list takes it while handling the mouse-down. Both are handled now. Return did not open a group's edit sheet because the list's `primaryAction`, which Return also triggers, skipped groups; a double click on a group now edits it too. The click handling had been checked only in the macOS 26 VM.

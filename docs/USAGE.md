@@ -28,7 +28,7 @@ Menu → Settings… (⌘,); Escape closes it. The window can be made taller; it
   - New Service… / the pencil after a service's address: address, name (empty takes the page's own) and group. The address is checked when the field loses focus (a green check means its status feed answers) and again on save. Delete… is in the same sheet, with a confirmation.
   - New Group… / the pencil on a group: its name, and Delete…, which offers Delete Group Only (its services move out of the group) or Delete Group and Services.
   - Drag rows to reorder within a group, and groups among themselves. The context menu has Move Up, Move Down, Move to Group, Edit… and Delete…. Expand All / Collapse All folds the groups. The menu follows the order of the checked services.
-  - Click a group to fold or unfold it; double-click a service to edit it.
+  - Click a group to fold or unfold it; double-click a service or a group to edit it.
   - Filter by name: the field above the list leaves only matching services, in their groups. Reordering is off meanwhile. Escape in the field clears it.
   - Keyboard: Tab into the list, arrows to move, Space to check a service or fold a group, Return to edit, Delete to delete, ⌘↑/↓ to move.
   - Deleted built-in pages stay deleted; pages added to the built-in list in later versions appear unchecked. The full list, with which pages publish uptime history: [SERVICES.md](SERVICES.md).

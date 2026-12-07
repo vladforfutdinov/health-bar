@@ -924,6 +924,9 @@ final class SettingsWindow: NSWindow {
     /// tap gesture on a group would stop it from being dragged by its name.
     var topRowClicked: ((Int) -> Void)?
     private var pressedRow: Int?
+    private var pendingClick: (topRow: Int, point: NSPoint)?
+    /// The last click was passed to `topRowClicked`.
+    private var clickSent = false
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, event.keyCode == 53, attachedSheet == nil, !searching {
@@ -937,11 +940,25 @@ final class SettingsWindow: NSWindow {
             // The first click of a double click may fold a group and shift another row under the mouse.
             if event.clickCount > 1, row != pressedRow { return }
             pressedRow = row
+            let topRow = event.modifierFlags.contains(.control) ? nil : clickedTopRow(event)
+            pendingClick = topRow.map { ($0, event.locationInWindow) }
+            // A double click opens the edit sheet, which takes its mouse-up: undo the first click's folding now.
+            if event.clickCount > 1, let topRow {
+                pendingClick = nil
+                if clickSent { topRowClicked?(topRow) }
+            }
+            clickSent = false
         }
-        let topRow = event.type == .leftMouseDown && !event.modifierFlags.contains(.control) ? clickedTopRow(event) : nil
         super.sendEvent(event)
-        // The list tracks the mouse inside `sendEvent`: it ends on mouse-up after a click, on a drag event after a drag.
-        if let topRow, NSApp.currentEvent?.type == .leftMouseUp { topRowClicked?(topRow) }
+        // On macOS 26 the list tracks the mouse inside `sendEvent` and takes the mouse-up; on 27 it comes as its own event.
+        let last = event.type == .leftMouseDown ? NSApp.currentEvent : event
+        if let click = pendingClick, let last, last.type == .leftMouseUp {
+            pendingClick = nil
+            if hypot(last.locationInWindow.x - click.point.x, last.locationInWindow.y - click.point.y) < 4 {
+                clickSent = true
+                topRowClicked?(click.topRow)
+            }
+        }
     }
 
     /// Position of the row under the mouse among the top-level ones; `nil` if a button there (arrow, pencil) takes the click.
