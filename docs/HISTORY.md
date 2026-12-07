@@ -171,3 +171,7 @@ The built-in list grows from 68 to 123 pages and gets a Payments, commerce group
 ## 2026-11-29-claude-md
 
 Added `CLAUDE.md` with the macOS menu pitfalls (retro candidates 45, 67, 77): `NSMenuItem.image` not drawn on 27.2, key equivalents reaching only ordinary items (twin items stay untitled), view-item titles widening the menu. Detail stays in the entries above.
+
+## 2026-12-07-catalog-count
+
+The catalog has 113 pages, up from 59; the 123 and 68 in 2026-11-15-catalog-120 were miscounted. README and USAGE said "about 120". All 113 answered a live `scripts/services-doc.py` run; Temporal has moved to incident.io, and Mux returned no uptime history.
