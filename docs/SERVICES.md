@@ -58,6 +58,8 @@ The status pages HealthBar lists in Settings, checked 2026-12-07. ✓ in *Defaul
 | AWS | <https://health.aws.amazon.com/health/status> | AWS |  | — |
 | Google Cloud | <https://status.cloud.google.com> | Google |  | — |
 | Firebase | <https://status.firebase.google.com> | Google |  | — |
+| Azure | <https://azure.status.microsoft/en-us/status> | Azure |  | — |
+| Azure DevOps | <https://status.dev.azure.com> | Azure |  | — |
 | Oracle Cloud | <https://ocistatus.oraclecloud.com> | Oracle |  | — |
 | Akamai | <https://www.akamaistatus.com> | Statuspage |  | — |
 | OVH Public Cloud | <https://public-cloud.status-ovhcloud.com> | Statuspage |  | — |

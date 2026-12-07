@@ -37,7 +37,7 @@ Menu → Settings… (⌘,); Escape closes it. The window can be made taller; it
 - **Launch at Login**.
 - **Updates**: automatic checks and installs. Check for Updates… is in the menu.
 
-Any Atlassian Statuspage or incident.io status page works, and so do the AWS, Google Cloud, Firebase, Google Workspace and Oracle Cloud ones; the platform is detected automatically. A page of your own works too if it serves the same JSON: [STATUS_API.md](STATUS_API.md). Changes apply at once. Settings live in the app's user defaults.
+Any Atlassian Statuspage or incident.io status page works, and so do the AWS, Azure, Azure DevOps, Google Cloud, Firebase, Google Workspace and Oracle Cloud ones; the platform is detected automatically. A page of your own works too if it serves the same JSON: [STATUS_API.md](STATUS_API.md). Changes apply at once. Settings live in the app's user defaults.
 
 ## Data sources
 
@@ -54,7 +54,9 @@ Cloud providers with a format of their own are recognised by address and read in
 | Google Cloud, Firebase, Google Workspace | `<url>/incidents.json` | incidents without an `end`: `SERVICE_OUTAGE` is an outage, the rest degraded |
 | AWS | `https://health.aws.amazon.com/public/currentevents` | open events in any region: status 3 is an outage, 1 and 2 degraded |
 | Oracle Cloud | `<url>/api/v2/status.json` | the page's own indicator; no incident list |
+| Azure | `https://azure.status.microsoft/en-us/status/feed/` | an entry that lists affected services or regions is degraded; the feed has no severity, so never an outage |
+| Azure DevOps | `<url>/_apis/status/health` | the page's overall health: `advisory` is maintenance, `degraded` degraded, `unhealthy` an outage |
 
-An AWS event with no update for 7 days stays in the tooltip but no longer affects the status: AWS keeps some regional events open for months.
+An AWS event with no update for 7 days stays in the tooltip but no longer affects the status: AWS keeps some regional events open for months. So does an Azure entry without affected services or regions: those are notices, and some stay up for days.
 
 The strip endpoints are the pages' own undocumented feeds; if one fails the strip is left out. The platform is detected by `component_impacts` answering 404 on Statuspage hosts.

@@ -22,6 +22,8 @@ CLOUD_FEEDS = {
     "https://status.firebase.google.com": ("Google", "https://status.firebase.google.com/incidents.json"),
     "https://www.google.com/appsstatus/dashboard": ("Google", "https://www.google.com/appsstatus/dashboard/incidents.json"),
     "https://ocistatus.oraclecloud.com": ("Oracle", "https://ocistatus.oraclecloud.com/api/v2/status.json"),
+    "https://azure.status.microsoft/en-us/status": ("Azure", "https://azure.status.microsoft/en-us/status/feed/"),
+    "https://status.dev.azure.com": ("Azure", "https://status.dev.azure.com/_apis/status/health?api-version=7.1-preview.1"),
 }
 
 

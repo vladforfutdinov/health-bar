@@ -35,6 +35,6 @@ Possible support, via `/api/status`:
 - Notifications on going down and on recovery, with de-flapping so a single unreachable poll doesn't fire.
 - Webhooks (Slack, Discord, any URL) on status change.
 - Per-component watch: on a Statuspage page follow only chosen components, ignore the rest.
-- More sources: Instatus (`summary.json`, Statuspage-like), plain HTTPS reachability of any site, first-party feeds for Azure (RSS; the shape of an incident entry not seen yet), Azure DevOps, Apple.
+- More sources: Instatus (`summary.json`, Statuspage-like), plain HTTPS reachability of any site, a first-party feed for Apple.
 
 HealthBar's own edges to keep: uptime history from the page itself (30-day strip, worst component per day), the ring icon with a sector per service, incident.io, macOS 13 and Intel, keyboard and VoiceOver.

@@ -201,3 +201,9 @@ The selected service or group in Settings moves with ⌘↑/↓ instead of ⌥�
 ## 2026-12-07-group-clicks-macos-27
 
 In v0.4.0 a click on a group did nothing on macOS 27: there the mouse-up after a click in the list comes to `SettingsWindow.sendEvent` as its own event, while on 26 the list takes it while handling the mouse-down. Both are handled now. Return did not open a group's edit sheet because the list's `primaryAction`, which Return also triggers, skipped groups; a double click on a group now edits it too. The click handling had been checked only in the macOS 26 VM.
+
+## 2026-12-07-azure-feeds
+
+Azure and Azure DevOps join `Core/CloudFeeds.swift`. The Azure RSS feed is empty between events, so its rules come from 367 web.archive.org snapshots (2014-06 to 2026-11), 18 of them with an entry. There is no severity field, hence never red. Since 2022 outages list services and regions as `category`; the CrowdStrike guidance (July 2024) and the Middle East latency notice (September 2025) list none. The CrowdStrike notices were seen over 6 days and would have kept Azure yellow, so an entry without categories is shown in the tooltip only. The cost: a real problem published that way doesn't colour the service. The `/status/history/` page holds only post-incident reviews, in prose, so there is no strip.
+
+Azure DevOps: Microsoft documents four health values (healthy, degraded, unhealthy, advisory) but doesn't define them one by one. `advisory` is maintenance because the live page gave it with "Service maintenance is in effect"; no archived copy of the JSON (7) shows a real outage.

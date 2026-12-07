@@ -50,6 +50,8 @@ extension Config {
             ("AWS", "https://health.aws.amazon.com/health/status", false),
             ("Google Cloud", "https://status.cloud.google.com", false),
             ("Firebase", "https://status.firebase.google.com", false),
+            ("Azure", "https://azure.status.microsoft/en-us/status", false),
+            ("Azure DevOps", "https://status.dev.azure.com", false),
             ("Oracle Cloud", "https://ocistatus.oraclecloud.com", false),
             ("Akamai", "https://www.akamaistatus.com", false),
             ("OVH Public Cloud", "https://public-cloud.status-ovhcloud.com", false),

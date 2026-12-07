@@ -6,11 +6,15 @@ enum CloudFeed: Equatable {
     case google(base: String, name: String)
     case aws
     case oracle
+    case azure
+    case azureDevOps
 
     init?(page: URL) {
         switch page.host?.lowercased() {
         case "health.aws.amazon.com", "status.aws.amazon.com": self = .aws
         case "ocistatus.oraclecloud.com": self = .oracle
+        case "azure.status.microsoft", "status.azure.com": self = .azure
+        case "status.dev.azure.com": self = .azureDevOps
         case "status.cloud.google.com": self = .google(base: "https://status.cloud.google.com", name: "Google Cloud")
         case "status.firebase.google.com": self = .google(base: "https://status.firebase.google.com", name: "Firebase")
         case "www.google.com" where page.path.hasPrefix("/appsstatus/dashboard"):
@@ -24,6 +28,8 @@ enum CloudFeed: Equatable {
         case .google(_, let name): return name
         case .aws: return "AWS"
         case .oracle: return "Oracle Cloud"
+        case .azure: return "Azure"
+        case .azureDevOps: return "Azure DevOps"
         }
     }
 
@@ -32,6 +38,8 @@ enum CloudFeed: Equatable {
         case .google(let base, _): return URL(string: base + "/incidents.json")!
         case .aws: return URL(string: "https://health.aws.amazon.com/public/currentevents")!
         case .oracle: return URL(string: "https://ocistatus.oraclecloud.com/api/v2/status.json")!
+        case .azure: return URL(string: "https://azure.status.microsoft/en-us/status/feed/")!
+        case .azureDevOps: return URL(string: "https://status.dev.azure.com/_apis/status/health?api-version=7.1-preview.1")!
         }
     }
 
@@ -42,6 +50,10 @@ enum CloudFeed: Equatable {
         case .oracle:
             let status = try decoder().decode(OracleStatus.self, from: data).status
             return (PageStatus(level: Level(indicator: status.indicator), description: status.description), [])
+        case .azure: return summary(try decodeAzureItems(data))
+        case .azureDevOps:
+            let health = try decoder().decode(AzureDevOpsHealth.self, from: data)
+            return (PageStatus(level: health.status.level, description: health.status.message), health.incidents)
         }
     }
 }
@@ -135,4 +147,59 @@ private func decodeAWSEvents(_ data: Data) throws -> [AWSEvent] {
     let utf16 = data.starts(with: [0xFE, 0xFF]) || data.starts(with: [0xFF, 0xFE])
     let json = utf16 ? String(data: data, encoding: .utf16).map { Data($0.utf8) } : nil
     return try decoder().decode([AWSEvent].self, from: json ?? data)
+}
+
+/// RSS with current events only and no severity. Outages list the affected services and regions as categories;
+/// an item without any is a notice that can stay up for days, so it doesn't set the level.
+private func decodeAzureItems(_ data: Data) throws -> [(level: Level, incident: Incident)] {
+    // Parsing from the root element leaves out any DTD, whose nested entities could expand to gigabytes.
+    guard let text = String(data: data, encoding: .utf8), let root = text.range(of: "<rss"),
+          let xml = try? XMLDocument(xmlString: String(text[root.lowerBound...])),
+          let channel = try xml.nodes(forXPath: "/rss/channel").first
+    else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "not an RSS feed")) }
+    return try channel.nodes(forXPath: "item").map { item in
+        let text = { (tag: String) in
+            try item.nodes(forXPath: tag).compactMap { $0.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        }
+        let affected = try text("category")
+        let stage = affected.count > 2 ? "\(affected[0]) and \(affected.count - 1) more" : affected.joined(separator: ", ")
+        return (.degraded, Incident(
+            name: try text("title").first ?? "Incident", stage: affected.isEmpty ? "notice" : stage, longRunning: affected.isEmpty))
+    }
+}
+
+private struct AzureDevOpsHealth: Decodable {
+    struct Status: Decodable {
+        let health: String
+        let message: String
+        var level: Level { Level(azureDevOps: health) }
+    }
+    struct Service: Decodable { let id: String; let geographies: [Geography] }
+    struct Geography: Decodable { let name: String; let health: String }
+
+    let status: Status
+    let services: [Service]
+
+    /// One per service and health value, worst first.
+    var incidents: [Incident] {
+        services.flatMap { service in
+            Dictionary(grouping: service.geographies.filter { $0.health != "healthy" }, by: \.health).map { health, places in
+                (level: Level(azureDevOps: health), incident: Incident(
+                    name: service.id, stage: "\(health): \(places.map(\.name).joined(separator: ", "))"))
+            }
+        }
+        .sorted { ($1.level, $0.incident.name) < ($0.level, $1.incident.name) }
+        .map(\.incident)
+    }
+}
+
+private extension Level {
+    init(azureDevOps health: String) {
+        switch health {
+        case "healthy": self = .ok
+        case "advisory": self = .maintenance
+        case "unhealthy": self = .outage
+        default: self = .degraded
+        }
+    }
 }

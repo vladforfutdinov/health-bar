@@ -32,7 +32,7 @@ public struct Incident: Equatable, Sendable {
     public var name: String
     /// `investigating`, `identified`, `monitoring`, `in_progress`…
     public var stage: String
-    /// Open for long without news: listed in the tooltip only, and left out of the service's level.
+    /// Open for long without news, or only a notice: listed in the tooltip only, and left out of the service's level.
     public var longRunning = false
 }
 

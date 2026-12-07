@@ -374,6 +374,9 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(feed("health.aws.amazon.com/health/status"), "https://health.aws.amazon.com/public/currentevents")
         XCTAssertEqual(feed("status.cloud.google.com/"), "https://status.cloud.google.com/incidents.json")
         XCTAssertEqual(feed("https://www.google.com/appsstatus/dashboard/"), "https://www.google.com/appsstatus/dashboard/incidents.json")
+        XCTAssertEqual(feed("https://azure.status.microsoft/en-gb/status/history/"), "https://azure.status.microsoft/en-us/status/feed/")
+        XCTAssertEqual(feed("status.azure.com"), "https://azure.status.microsoft/en-us/status/feed/")
+        XCTAssertEqual(feed("status.dev.azure.com"), "https://status.dev.azure.com/_apis/status/health?api-version=7.1-preview.1")
         XCTAssertNil(feed("www.google.com"))
         XCTAssertNil(feed("www.githubstatus.com"))
     }
@@ -421,5 +424,45 @@ final class StatusTests: XCTestCase {
     func testOracleFeedWithoutPageURL() throws {
         let oracle = try read("https://ocistatus.oraclecloud.com", #"{"page":{"name":"OCI"},"status":{"description":"Normal Performance","indicator":"none"}}"#)
         XCTAssertEqual(oracle.status, PageStatus(level: .ok, description: "Normal Performance"))
+    }
+
+    func testAzureFeed() throws {
+        func rss(_ items: String) -> String { #"<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>Azure Status</title>\#(items)</channel></rss>"# }
+        let notice = "<item><title>CrowdStrike Falcon agent guidance</title><description>&lt;p&gt;x&lt;/p&gt;</description></item>"
+        let china = "<item><category>Azure Databricks</category><category>China East</category><title>Service Management Issues </title></item>"
+        let frontDoor = "<item><category>Network Infrastructure</category><category>East US</category><category>West US</category><title>Azure Front Door &amp; CDN</title></item>"
+        let page = "https://azure.status.microsoft/en-us/status"
+        XCTAssertEqual(try read(page, rss("")).status, PageStatus(level: .ok, description: "All Systems Operational"))
+        let quiet = try read(page, rss(notice))
+        XCTAssertEqual(quiet.status.level, .ok)
+        XCTAssertEqual(quiet.incidents, [Incident(name: "CrowdStrike Falcon agent guidance", stage: "notice", longRunning: true)])
+        let busy = try read(page, rss(notice + china + frontDoor))
+        XCTAssertEqual(busy.status.level, .degraded)
+        XCTAssertEqual(Set(busy.incidents.map { "\($0.name) — \($0.stage)" }), [
+            "Service Management Issues — Azure Databricks, China East",
+            "Azure Front Door & CDN — Network Infrastructure and 2 more",
+            "CrowdStrike Falcon agent guidance — notice",
+        ])
+        let entity = #"<!DOCTYPE rss [<!ENTITY a "expanded">]><rss><channel><item><title>&a;</title></item></channel></rss>"#
+        for bad in ["<html><body></body></html>", "{}", "<rss><channel>", "<rss></rss>", entity, "<!-- <rss/> -->" + entity] {
+            XCTAssertThrowsError(try read(page, bad), bad) { XCTAssertTrue($0 is DecodingError, bad) }
+        }
+    }
+
+    func testAzureDevOpsFeed() throws {
+        func health(_ overall: String, _ services: String = "") -> String {
+            #"{"lastUpdated":"2026-11-30T12:30:17.89Z","status":{"health":"\#(overall)","message":"Message"},"services":[\#(services)]}"#
+        }
+        let boards = #"{"id":"Boards","geographies":[{"id":"US","name":"United States","health":"healthy"},{"id":"IN","name":"India","health":"advisory"}]}"#
+        let repos = #"{"id":"Repos","geographies":[{"id":"EU","name":"Europe","health":"unhealthy"},{"id":"UK","name":"United Kingdom","health":"unhealthy"}]}"#
+        let page = "https://status.dev.azure.com"
+        for (value, level) in [("healthy", Level.ok), ("advisory", .maintenance), ("degraded", .degraded), ("unhealthy", .outage), ("new", .degraded)] {
+            XCTAssertEqual(try read(page, health(value)).status, PageStatus(level: level, description: "Message"), value)
+        }
+        XCTAssertEqual(try read(page, health("unhealthy", "\(boards),\(repos)")).incidents, [
+            Incident(name: "Repos", stage: "unhealthy: Europe, United Kingdom"),
+            Incident(name: "Boards", stage: "advisory: India"),
+        ])
+        XCTAssertThrowsError(try read(page, "<html></html>"))
     }
 }

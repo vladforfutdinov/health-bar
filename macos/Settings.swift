@@ -324,7 +324,7 @@ struct SettingsView: View {
         }
     }
 
-    private static let servicesHelp = "Any Statuspage or incident.io status page, and those of AWS, Google and Oracle Cloud. Drag rows to reorder; to move a service to another group, use Move to Group in its context menu. The menu follows the order of the checked services."
+    private static let servicesHelp = "Any Statuspage or incident.io status page, and those of AWS, Azure, Google and Oracle Cloud. Drag rows to reorder; to move a service to another group, use Move to Group in its context menu. The menu follows the order of the checked services."
 
     /// Writes the whole config (services, groups, interval) as JSON.
     private func exportConfig() {
