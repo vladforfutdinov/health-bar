@@ -24,18 +24,20 @@ Keyboard: the arrow keys move through the services (the row lights up and scroll
 
 Menu → Settings… (⌘,); Escape closes it. The window can be made taller; it remembers its position and which groups are folded. Menu → About HealthBar shows the version.
 
-- **Services**: a built-in list of about 110 developer-service status pages in groups (Git, CI; AI; Hosting, cloud; Databases; Packages; Monitoring; Auth, secrets, network; Email, messaging, media; Payments, commerce; Work tools); GitHub, OpenAI, Claude, Vercel and Supabase are checked by default. Check the ones to show. Services can also sit outside any group, at the top.
-  - New Service… / the pencil after a service's address: address, name (empty takes the page's own) and group. The address is checked when the field loses focus (a green check means its `status.json` answers) and again on save. Delete… is in the same sheet, with a confirmation.
+- **Services**: a built-in list of about 120 developer-service status pages in groups (Git, CI; AI; Hosting, cloud; Databases; Packages; Monitoring; Auth, secrets, network; Email, messaging, media; Payments, commerce; Work tools); GitHub, OpenAI, Claude, Vercel and Supabase are checked by default. Check the ones to show. Services can also sit outside any group, at the top.
+  - New Service… / the pencil after a service's address: address, name (empty takes the page's own) and group. The address is checked when the field loses focus (a green check means its status feed answers) and again on save. Delete… is in the same sheet, with a confirmation.
   - New Group… / the pencil on a group: its name, and Delete…, which offers Delete Group Only (its services move out of the group) or Delete Group and Services.
   - Drag rows to reorder within a group, and groups among themselves. The context menu has Move Up, Move Down, Move to Group, Edit… and Delete…. Expand All / Collapse All folds the groups. The menu follows the order of the checked services.
-  - Keyboard: Tab into the list, arrows to move, Space to check a service or fold a group, Return to edit, Delete to delete, ⌥⌘↑/↓ to move.
+  - Click a group to fold or unfold it; double-click a service to edit it.
+  - Filter by name: the field above the list leaves only matching services, in their groups. Reordering is off meanwhile. Escape in the field clears it.
+  - Keyboard: Tab into the list, arrows to move, Space to check a service or fold a group, Return to edit, Delete to delete, ⌘↑/↓ to move.
   - Deleted built-in pages stay deleted; pages added to the built-in list in later versions appear unchecked. The full list, with which pages publish uptime history: [SERVICES.md](SERVICES.md).
   - Import… / Export… save the whole configuration (services, groups, interval) as JSON and load it back.
 - **Check status every**: 30 seconds to 15 minutes.
 - **Launch at Login**.
 - **Updates**: automatic checks and installs. Check for Updates… is in the menu.
 
-Any Atlassian Statuspage or incident.io status page works; the platform is detected automatically. A page of your own works too if it serves the same JSON: [STATUS_API.md](STATUS_API.md). Changes apply at once. Settings live in the app's user defaults.
+Any Atlassian Statuspage or incident.io status page works, and so do the AWS, Google Cloud, Firebase, Google Workspace and Oracle Cloud ones; the platform is detected automatically. A page of your own works too if it serves the same JSON: [STATUS_API.md](STATUS_API.md). Changes apply at once. Settings live in the app's user defaults.
 
 ## Data sources
 
@@ -44,5 +46,15 @@ Any Atlassian Statuspage or incident.io status page works; the platform is detec
 | Status | `<url>/api/v2/status.json` | same | every *Check status every* (1 minute by default) |
 | Incidents | `<url>/api/v2/summary.json` | same | with the strip |
 | Strip | `<url>/uptime_showcase?components=<ids>` (ids and names from the summary) | `<url>/proxy/<host>/component_impacts`, names from `<url>/proxy/<host>` | at launch, then hourly, and at once when the status changes |
+
+Cloud providers with a format of their own are recognised by address and read in one request at the *Check status every* interval, without a strip:
+
+| Page | Feed | Status |
+|---|---|---|
+| Google Cloud, Firebase, Google Workspace | `<url>/incidents.json` | incidents without an `end`: `SERVICE_OUTAGE` is an outage, the rest degraded |
+| AWS | `https://health.aws.amazon.com/public/currentevents` | open events in any region: status 3 is an outage, 1 and 2 degraded |
+| Oracle Cloud | `<url>/api/v2/status.json` | the page's own indicator; no incident list |
+
+An AWS event with no update for 7 days stays in the tooltip but no longer affects the status: AWS keeps some regional events open for months.
 
 The strip endpoints are the pages' own undocumented feeds; if one fails the strip is left out. The platform is detected by `component_impacts` answering 404 on Statuspage hosts.

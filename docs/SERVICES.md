@@ -55,6 +55,15 @@ The status pages HealthBar lists in Settings, checked 2026-12-07. ✓ in *Defaul
 | Service | Status page | Platform | Default | History |
 |---|---|---|---|---|
 | Vercel | <https://www.vercel-status.com> | Statuspage | ✓ | ✓ |
+| AWS | <https://health.aws.amazon.com/health/status> | AWS |  | — |
+| Google Cloud | <https://status.cloud.google.com> | Google |  | — |
+| Firebase | <https://status.firebase.google.com> | Google |  | — |
+| Oracle Cloud | <https://ocistatus.oraclecloud.com> | Oracle |  | — |
+| Akamai | <https://www.akamaistatus.com> | Statuspage |  | — |
+| OVH Public Cloud | <https://public-cloud.status-ovhcloud.com> | Statuspage |  | — |
+| IONOS Cloud | <https://status.ionos.cloud> | Statuspage |  | — |
+| UpCloud | <https://status.upcloud.com> | Statuspage |  | — |
+| STACKIT | <https://status.stackit.cloud> | Statuspage |  | — |
 | Cloudflare | <https://www.cloudflarestatus.com> | Statuspage |  | — |
 | Netlify | <https://www.netlifystatus.com> | Statuspage |  | ✓ |
 | Render | <https://status.render.com> | Statuspage |  | ✓ |
@@ -151,6 +160,7 @@ The status pages HealthBar lists in Settings, checked 2026-12-07. ✓ in *Defaul
 
 | Service | Status page | Platform | Default | History |
 |---|---|---|---|---|
+| Google Workspace | <https://www.google.com/appsstatus/dashboard> | Google |  | — |
 | Linear | <https://linearstatus.com> | incident.io |  | ✓ |
 | Jira | <https://jira-software.status.atlassian.com> | Statuspage |  | — |
 | Figma | <https://status.figma.com> | Statuspage |  | — |

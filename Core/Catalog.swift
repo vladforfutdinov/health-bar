@@ -1,7 +1,7 @@
 import Foundation
 
 extension Config {
-    /// Known status pages that serve `/api/v2/summary.json` (checked 2026-11-10), grouped by area.
+    /// Known status pages that serve `/api/v2/summary.json` or have a `CloudFeed`, grouped by area.
     /// Enabled ones make up the out-of-the-box menu.
     public static let catalog: [ServiceGroup] = [
         group("Git, CI", [
@@ -47,6 +47,15 @@ extension Config {
         ]),
         group("Hosting, cloud", [
             ("Vercel", "https://www.vercel-status.com", true),
+            ("AWS", "https://health.aws.amazon.com/health/status", false),
+            ("Google Cloud", "https://status.cloud.google.com", false),
+            ("Firebase", "https://status.firebase.google.com", false),
+            ("Oracle Cloud", "https://ocistatus.oraclecloud.com", false),
+            ("Akamai", "https://www.akamaistatus.com", false),
+            ("OVH Public Cloud", "https://public-cloud.status-ovhcloud.com", false),
+            ("IONOS Cloud", "https://status.ionos.cloud", false),
+            ("UpCloud", "https://status.upcloud.com", false),
+            ("STACKIT", "https://status.stackit.cloud", false),
             ("Cloudflare", "https://www.cloudflarestatus.com", false),
             ("Netlify", "https://www.netlifystatus.com", false),
             ("Render", "https://status.render.com", false),
@@ -122,6 +131,7 @@ extension Config {
             ("Squarespace", "https://status.squarespace.com", false),
         ]),
         group("Work tools", [
+            ("Google Workspace", "https://www.google.com/appsstatus/dashboard", false),
             ("Linear", "https://linearstatus.com", false),
             ("Jira", "https://jira-software.status.atlassian.com", false),
             ("Figma", "https://status.figma.com", false),

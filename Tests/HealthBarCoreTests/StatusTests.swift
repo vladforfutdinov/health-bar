@@ -363,4 +363,63 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(Config.snapped(90), 120, "tie goes to the longer interval")
         XCTAssertEqual(Config.snapped(100_000), 900)
     }
+
+    private func read(_ page: String, _ json: String, encoding: String.Encoding = .utf8) throws -> (status: PageStatus, incidents: [Incident]) {
+        let feed = try XCTUnwrap(CloudFeed(page: URL(string: page)!))
+        return try feed.decode(XCTUnwrap(json.data(using: encoding)), now: date("2026-12-07T12:00:00Z"))
+    }
+
+    func testCloudFeedByAddress() {
+        let feed = { (s: String) in CloudFeed(page: ServiceConfig.pageURL(from: s)!)?.url.absoluteString }
+        XCTAssertEqual(feed("health.aws.amazon.com/health/status"), "https://health.aws.amazon.com/public/currentevents")
+        XCTAssertEqual(feed("status.cloud.google.com/"), "https://status.cloud.google.com/incidents.json")
+        XCTAssertEqual(feed("https://www.google.com/appsstatus/dashboard/"), "https://www.google.com/appsstatus/dashboard/incidents.json")
+        XCTAssertNil(feed("www.google.com"))
+        XCTAssertNil(feed("www.githubstatus.com"))
+    }
+
+    func testGoogleFeed() throws {
+        let ended = #"{"begin":"2026-10-20T06:00:00+00:00","end":"2026-10-20T12:08:00+00:00","external_desc":"Old","service_name":"GCS","status_impact":"SERVICE_OUTAGE"}"#
+        let open = #"{"begin":"2026-12-07T06:00:00+00:00","external_desc":"**Summary:**\nElevated errors.\n**Description:**\nMore","service_name":"Gmail","status_impact":"SERVICE_DISRUPTION"}"#
+        let outage = #"{"end":null,"external_desc":"Down","service_name":"Chat","status_impact":"SERVICE_OUTAGE"}"#
+        let page = "https://status.cloud.google.com"
+        let quiet = try read(page, "[\(ended)]")
+        XCTAssertEqual(quiet.status, PageStatus(level: .ok, description: "All Systems Operational"))
+        XCTAssertEqual(quiet.incidents, [])
+        let one = try read(page, "[\(ended),\(open)]")
+        XCTAssertEqual(one.status.level, .degraded)
+        XCTAssertEqual(one.incidents, [Incident(name: "Gmail: Elevated errors.", stage: "service disruption")])
+        let two = try read(page, "[\(open),\(outage)]")
+        XCTAssertEqual(two.status.level, .outage)
+        XCTAssertEqual(two.incidents.map(\.name), ["Chat: Down", "Gmail: Elevated errors."], "worst first")
+        for text in [#"**Description**\nSlow."#, "**Title:** Slow.", "**Title** : Slow.", "Slow."] {
+            let json = #"[{"external_desc":"\#(text)","service_name":"Drive","status_impact":"SERVICE_DISRUPTION"}]"#
+            XCTAssertEqual(try read(page, json).incidents.map(\.name), ["Drive: Slow."], text)
+        }
+        XCTAssertThrowsError(try read(page, "<html></html>"))
+    }
+
+    func testAWSFeed() throws {
+        func event(_ summary: String, status: Int, updated: String) -> String {
+            let t = Int(date(updated).timeIntervalSince1970)
+            return #"{"date":"1772369485","region_name":"UAE","status":"3","service_name":"EC2","summary":"\#(summary)","event_log":[{"status":\#(status),"timestamp":\#(t)},{"status":"3","timestamp":1772369485}]}"#
+        }
+        let page = "https://health.aws.amazon.com/health/status"
+        let old = event("Old", status: 3, updated: "2026-11-30T11:59:59Z")
+        let stale = try read(page, "[\(old)]", encoding: .utf16)
+        XCTAssertEqual(stale.status, PageStatus(level: .ok, description: "No New Incidents"))
+        XCTAssertEqual(stale.incidents, [Incident(name: "Old", stage: "EC2, UAE", longRunning: true)])
+        let new = try read(page, "[\(old),\(event("New", status: 1, updated: "2026-11-30T12:00:01Z"))]")
+        XCTAssertEqual(new.status.level, .degraded)
+        XCTAssertEqual(new.incidents.map(\.name), ["New", "Old"], "long-running last")
+        XCTAssertEqual(try read(page, "[\(event("New", status: 3, updated: "2026-12-07T11:00:00Z"))]").status.level, .outage)
+        let resolved = try read(page, "[\(event("Done", status: 0, updated: "2026-12-07T11:00:00Z")),\(event("[RESOLVED] Done", status: 1, updated: "2026-12-07T11:00:00Z"))]")
+        XCTAssertEqual(resolved.status, PageStatus(level: .ok, description: "All Systems Operational"))
+        XCTAssertEqual(resolved.incidents, [])
+    }
+
+    func testOracleFeedWithoutPageURL() throws {
+        let oracle = try read("https://ocistatus.oraclecloud.com", #"{"page":{"name":"OCI"},"status":{"description":"Normal Performance","indicator":"none"}}"#)
+        XCTAssertEqual(oracle.status, PageStatus(level: .ok, description: "Normal Performance"))
+    }
 }

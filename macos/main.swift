@@ -656,7 +656,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch state.status {
         case .failure(let error): return error.localizedDescription
         case .success:
-            guard let incidents = state.details?.incidents, let first = incidents.first else { return nil }
+            guard let incidents = state.details?.incidents.filter({ !$0.longRunning }), let first = incidents.first else { return nil }
             return "\(first.name) — \(first.stage)" + (incidents.count > 1 ? "  +\(incidents.count - 1) more" : "")
         case nil: return nil
         }
@@ -857,6 +857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // SwiftUI's frame (fixed width, least height, unbounded height) becomes the window's min and max size.
             hosting.sizingOptions = [.minSize, .maxSize]
             window.contentViewController = hosting
+            window.topRowClicked = { model.topRowClicks.send($0) }
             window.standardWindowButton(.zoomButton)?.isEnabled = false
             window.collectionBehavior.insert(.fullScreenNone)
             window.title = "HealthBar Settings"
@@ -919,12 +920,48 @@ extension AppDelegate: SPUUpdaterDelegate {
 /// Closes on Escape unless a sheet is open (the sheet's Cancel takes it); caught in `sendEvent` because the
 /// services list consumes Escape before `cancelOperation` reaches the window.
 final class SettingsWindow: NSWindow {
+    /// Called with the position of a clicked row among the top-level ones (ungrouped services, then groups). A SwiftUI
+    /// tap gesture on a group would stop it from being dragged by its name.
+    var topRowClicked: ((Int) -> Void)?
+    private var pressedRow: Int?
+
     override func sendEvent(_ event: NSEvent) {
-        if event.type == .keyDown, event.keyCode == 53, attachedSheet == nil {
+        if event.type == .keyDown, event.keyCode == 53, attachedSheet == nil, !searching {
             performClose(nil)
             return
         }
+        // With VoiceOver on, AppKit skips key equivalents for Space, and the table clicks the row's pencil.
+        if event.type == .keyDown, event.keyCode == 49, firstResponder is NSTableView, performKeyEquivalent(with: event) { return }
+        if event.type == .leftMouseDown {
+            let row = listRow(event)?.row
+            // The first click of a double click may fold a group and shift another row under the mouse.
+            if event.clickCount > 1, row != pressedRow { return }
+            pressedRow = row
+        }
+        let topRow = event.type == .leftMouseDown && !event.modifierFlags.contains(.control) ? clickedTopRow(event) : nil
         super.sendEvent(event)
+        // The list tracks the mouse inside `sendEvent`: it ends on mouse-up after a click, on a drag event after a drag.
+        if let topRow, NSApp.currentEvent?.type == .leftMouseUp { topRowClicked?(topRow) }
+    }
+
+    /// Position of the row under the mouse among the top-level ones; `nil` if a button there (arrow, pencil) takes the click.
+    private func clickedTopRow(_ event: NSEvent) -> Int? {
+        guard let (list, row, view) = listRow(event), !(view is NSButton), list.level(forRow: row) == 0 else { return nil }
+        return (0..<row).filter { list.level(forRow: $0) == 0 }.count
+    }
+
+    /// The services list's row under the mouse, and the view there.
+    private func listRow(_ event: NSEvent) -> (list: NSOutlineView, row: Int, view: NSView)? {
+        guard attachedSheet == nil, let hit = contentView?.superview?.hitTest(event.locationInWindow),
+              let list = sequence(first: hit, next: \.superview).first(where: { $0 is NSOutlineView }) as? NSOutlineView else { return nil }
+        let row = list.row(at: list.convert(event.locationInWindow, from: nil))
+        return row >= 0 ? (list, row, hit) : nil
+    }
+
+    /// The search field has text and the focus: Escape clears it instead of closing the window.
+    private var searching: Bool {
+        guard let editor = firstResponder as? NSText, let field = editor.delegate as? NSSearchField else { return false }
+        return !field.stringValue.isEmpty
     }
 }
 

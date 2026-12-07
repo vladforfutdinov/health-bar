@@ -175,3 +175,25 @@ Added `CLAUDE.md` with the macOS menu pitfalls (retro candidates 45, 67, 77): `N
 ## 2026-12-07-catalog-count
 
 The catalog has 113 pages, up from 59; the 123 and 68 in 2026-11-15-catalog-120 were miscounted. README and USAGE said "about 120". All 113 answered a live `scripts/services-doc.py` run; Temporal has moved to incident.io, and Mux returned no uptime history.
+
+## 2026-12-07-cloud-feeds
+
+AWS, Google Cloud, Firebase, Google Workspace and Oracle Cloud serve no Statuspage JSON, so `Core/CloudFeeds.swift` reads their own feeds, chosen by host; the stored config is unchanged. Two AWS events (UAE, Bahrain) had been open since March 2026 at the top severity with no update since September, which would have kept AWS red for good: an event without an update for 7 days no longer sets the level. A per-region choice would be more exact but needs new settings. AWS status 1 ("informational") counts as degraded, because nearly every past AWS incident, us-east-1 connectivity included, carries it.
+
+Left out: IBM Cloud (1.1 MB RSS, state only in prose), Hetzner (a 2024 phishing notice still in its feed), Alibaba and Tencent (no current-status feed found), Huawei (no answer). Akamai, OVH Public Cloud, IONOS Cloud, UpCloud and STACKIT are ordinary Statuspage pages.
+
+## 2026-12-07-services-filter
+
+Settings → Services gets a filter by name, applied 150 ms after the last keystroke. The list is rebuilt for each filter (`.id(filter)`): without it an unfolded group that left the list and came back was drawn folded (row count 76 → 67 after clearing). Reordering is off while filtering, since offsets in the filtered list are not offsets in the config.
+
+## 2026-12-07-space-voiceover
+
+With VoiceOver on, Space on a service in Settings opened its edit sheet instead of checking it (v0.3.9 too). A stack trace in the VM (macOS 26.6.2) showed no `performKeyEquivalent` call for Space: it went straight to `NSTableView.keyDown`, which clicks a button in the row, here the pencil. `SettingsWindow.sendEvent` now offers Space to the key equivalents first while the list has the focus.
+
+## 2026-12-07-settings-clicks
+
+In Settings a click anywhere on a group's name row folds or unfolds it, not only on the arrow (`SettingsWindow.clickedTopRow`; with a SwiftUI tap gesture on the row, the group could no longer be dragged by its name), and a double click on a service opens its edit sheet (the list's `primaryAction`). The name is no longer the checkbox's label: in the macOS 26.6.2 VM a click on the label switched the box, and a double click switched it twice without opening the sheet. A click on a row's checkbox or pencil also selects the row.
+
+## 2026-12-07-move-shortcut
+
+The selected service or group in Settings moves with ⌘↑/↓ instead of ⌥⌘↑/↓, as in Things.

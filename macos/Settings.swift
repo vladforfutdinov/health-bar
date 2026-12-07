@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
@@ -18,6 +19,8 @@ final class SettingsModel: ObservableObject {
     }
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
     @Published private(set) var message: String?
+    /// Positions of clicked rows among the list's top-level ones: ungrouped services, then groups.
+    let topRowClicks = PassthroughSubject<Int, Never>()
     #if SPARKLE
     var updater: SPUUpdater?
     #endif
@@ -44,13 +47,13 @@ final class SettingsModel: ObservableObject {
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
 
-    /// `true` when `text` is an address whose `status.json` answers 200, `false` when not, `nil` when it is no address.
+    /// `true` when `text` is an address whose status feed answers 200, `false` when not, `nil` when it is no address.
     func probe(_ text: String) async -> Bool? {
         guard let url = ServiceConfig.pageURL(from: text) else { return nil }
         return await fetcher.answers(url)
     }
 
-    /// Adds or updates a service from the service sheet. A new or changed address must answer `status.json`;
+    /// Adds or updates a service from the service sheet. A new or changed address must serve a readable status feed;
     /// an empty name takes the page's own.
     /// - Returns: why it was refused, or `nil` once saved.
     func save(_ draft: ServiceDraft) async -> String? {
@@ -61,7 +64,7 @@ final class SettingsModel: ObservableObject {
             do {
                 pageName = try await fetcher.pageName(url)
             } catch is DecodingError, FetchError.http(404) {
-                return "\(url.host ?? "") is not a Statuspage or incident.io status page."
+                return "\(url.host ?? "") is not a status page HealthBar can read."
             } catch {
                 return "\(url.host ?? ""): \(error.localizedDescription)"
             }
@@ -126,6 +129,9 @@ struct SettingsView: View {
     @FocusState private var listFocused: Bool
     @State private var editingGroup: GroupDraft?
     @State private var editing: ServiceDraft?
+    /// What the search field holds; `filter` follows it after a pause in typing.
+    @State private var query = ""
+    @State private var filter = ""
 
     init(model: SettingsModel) {
         self.model = model
@@ -137,6 +143,26 @@ struct SettingsView: View {
     private static let expandedKey = "settingsExpandedGroups"
 
     private var allExpanded: Bool { model.config.groups.allSatisfy { expanded.contains($0.id) } }
+
+    private var filtering: Bool { !filter.isEmpty }
+
+    private func matches(_ service: ServiceConfig) -> Bool {
+        !filtering || service.name.localizedStandardContains(filter)
+    }
+
+    /// While filtering, only groups with a match, shown unfolded.
+    private func isShown(_ group: ServiceGroup) -> Bool {
+        !filtering || group.services.contains(where: matches)
+    }
+
+    private var nothingFound: Bool {
+        filtering && !model.config.ungrouped.contains(where: matches) && !model.config.groups.contains(where: isShown)
+    }
+
+    private func clearFilter() {
+        query = ""
+        filter = ""
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -177,6 +203,20 @@ struct SettingsView: View {
             listFocused = true
             DispatchQueue.main.async { listFocused = true }
         }
+        .task(id: query) {
+            let text = query.trimmingCharacters(in: .whitespaces)
+            if !text.isEmpty { try? await Task.sleep(nanoseconds: 150_000_000) }
+            if !Task.isCancelled { filter = text }
+        }
+        .onReceive(model.topRowClicks) { position in
+            let shown = model.config.groups.filter(isShown)
+            let index = position - model.config.ungrouped.filter(matches).count
+            guard shown.indices.contains(index) else { return }
+            select("g:" + shown[index].id)
+            toggleFold(shown[index])
+        }
+        // A selected row may be hidden now, and the list keys would still act on it.
+        .onChange(of: filter) { _ in selection = nil }
         .onChange(of: expanded) { UserDefaults.standard.set(Array($0), forKey: Self.expandedKey) }
         .sheet(item: $editingGroup) { draft in
             GroupSheet(group: draft.group, problem: { model.nameProblem($0, for: draft.group?.id) }) { name in
@@ -184,6 +224,7 @@ struct SettingsView: View {
                     model.renameGroup(id, to: name)
                 } else {
                     expanded.insert(model.newGroup(named: name))
+                    clearFilter()
                 }
             } delete: { keepServices in
                 if let id = draft.group?.id { model.config.removeGroup(id, keepingServices: keepServices) }
@@ -193,7 +234,10 @@ struct SettingsView: View {
         .sheet(item: $editing) { draft in
             ServiceSheet(draft: draft, groups: model.config.groups, probe: model.probe) { draft in
                 let problem = await model.save(draft)
-                if problem == nil { expanded.insert(draft.group) }
+                if problem == nil {
+                    if !filtering || draft.original == nil { expanded.insert(draft.group) }
+                    if draft.original == nil { clearFilter() }
+                }
                 return problem
             } delete: { url in
                 model.config.remove(url)
@@ -213,42 +257,61 @@ struct SettingsView: View {
                         .accessibilityLabel(Self.servicesHelp)
                 }
                 Spacer()
+                SearchField(text: $query, prompt: "Filter by name")
+                    .frame(width: 180)
                 Button(allExpanded ? "Collapse All" : "Expand All") {
+                    // Folding hides a selected service, and the list keys would still act on it.
+                    if allExpanded { selection = nil }
                     expanded = allExpanded ? [] : Set(model.config.groups.map(\.id))
                 }
                 .buttonStyle(.link)
+                .disabled(filtering)
             }
             List(selection: $selection) {
-                ForEach($model.config.ungrouped, id: \.url) { $service in
+                ForEach($model.config.ungrouped.filter { matches($0.wrappedValue) }, id: \.wrappedValue.url) { $service in
                     serviceRow($service, in: Config.noGroup)
                         .tag("s:" + service.url.absoluteString)
                 }
-                .onMove { model.config.ungrouped.move(fromOffsets: $0, toOffset: $1) }
-                ForEach($model.config.groups) { $group in
+                .onMove(perform: filtering ? nil : { model.config.ungrouped.move(fromOffsets: $0, toOffset: $1) })
+                ForEach($model.config.groups.filter { isShown($0.wrappedValue) }) { $group in
                     DisclosureGroup(isExpanded: Binding(
-                        get: { expanded.contains(group.id) },
-                        set: { if $0 { expanded.insert(group.id) } else { expanded.remove(group.id) } }
+                        get: { filtering || expanded.contains(group.id) },
+                        set: {
+                            select("g:" + group.id)
+                            if filtering { return }
+                            if $0 { expanded.insert(group.id) } else { expanded.remove(group.id) }
+                        }
                     )) {
-                        ForEach($group.services, id: \.url) { $service in
+                        ForEach($group.services.filter { matches($0.wrappedValue) }, id: \.wrappedValue.url) { $service in
                             serviceRow($service, in: group.id)
                                 .tag("s:" + service.url.absoluteString)
                         }
-                        .onMove { from, to in
+                        .onMove(perform: filtering ? nil : { from, to in
                             guard let g = model.config.groups.firstIndex(where: { $0.id == group.id }) else { return }
                             model.config.groups[g].services.move(fromOffsets: from, toOffset: to)
-                        }
+                        })
                     } label: {
                         groupHeader(group)
                     }
                     .tag("g:" + group.id)
                 }
-                .onMove { model.config.groups.move(fromOffsets: $0, toOffset: $1) }
+                .onMove(perform: filtering ? nil : { model.config.groups.move(fromOffsets: $0, toOffset: $1) })
             }
+            // A fresh list per filter: unfolded groups that leave the list and come back are drawn folded.
+            .id(filter)
             .listStyle(.bordered(alternatesRowBackgrounds: false))
             .frame(minHeight: 200, maxHeight: .infinity)
             .focused($listFocused)
             .onDeleteCommand(perform: deleteSelected)
+            .contextMenu(forSelectionType: String.self, menu: { _ in }, primaryAction: { rows in
+                guard let row = rows.first, row.hasPrefix("s:") else { return }
+                selection = row
+                editSelected()
+            })
             .background(listKeys)
+            .overlay {
+                if nothingFound { Text("No services match “\(filter)”").foregroundStyle(.secondary) }
+            }
             HStack {
                 Button("Import…", action: importConfig)
                 Button("Export…", action: exportConfig)
@@ -261,7 +324,7 @@ struct SettingsView: View {
         }
     }
 
-    private static let servicesHelp = "Any Statuspage or incident.io status page. Drag rows to reorder; to move a service to another group, use Move to Group in its context menu. The menu follows the order of the checked services."
+    private static let servicesHelp = "Any Statuspage or incident.io status page, and those of AWS, Google and Oracle Cloud. Drag rows to reorder; to move a service to another group, use Move to Group in its context menu. The menu follows the order of the checked services."
 
     /// Writes the whole config (services, groups, interval) as JSON.
     private func exportConfig() {
@@ -294,6 +357,7 @@ struct SettingsView: View {
                     message: "Services, groups and the check interval are replaced by the file’s. This can’t be undone; export first to keep the current ones.",
                     choices: [Confirmation.Choice(title: "Replace") {
                         model.config = imported
+                        clearFilter()
                         model.report(nil)
                         expanded = Set(imported.groups.filter { $0.services.contains(where: \.enabled) }.map(\.id))
                     }])
@@ -304,13 +368,13 @@ struct SettingsView: View {
     }
 
     /// Keys for the selected row while the list has focus: Space checks a service or folds a group, Return edits,
-    /// ⌥⌘↑/↓ move it. Hidden buttons, because `onKeyPress` needs macOS 14.
+    /// ⌘↑/↓ move it. Hidden buttons, because `onKeyPress` needs macOS 14.
     private var listKeys: some View {
         Group {
             Button("") { toggleSelected() }.keyboardShortcut(.space, modifiers: [])
             Button("") { editSelected() }.keyboardShortcut(.return, modifiers: [])
-            Button("") { shiftSelected(-1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
-            Button("") { shiftSelected(1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            Button("") { shiftSelected(-1) }.keyboardShortcut(.upArrow, modifiers: .command)
+            Button("") { shiftSelected(1) }.keyboardShortcut(.downArrow, modifiers: .command)
         }
         .disabled(!listFocused || selection == nil)
         .opacity(0)
@@ -321,14 +385,15 @@ struct SettingsView: View {
     private var selectedService: (service: ServiceConfig, group: String)? {
         guard let sel = selection, sel.hasPrefix("s:"), let url = URL(string: String(sel.dropFirst(2))),
               let group = model.config.group(of: url),
-              let service = (model.config.ungrouped + model.config.groups.flatMap(\.services)).first(where: { $0.url == url })
+              let service = (model.config.ungrouped + model.config.groups.flatMap(\.services)).first(where: { $0.url == url }),
+              matches(service)
         else { return nil }
         return (service, group)
     }
 
     private var selectedGroup: ServiceGroup? {
         guard let sel = selection, sel.hasPrefix("g:") else { return nil }
-        return model.config.groups.first { $0.id == String(sel.dropFirst(2)) }
+        return model.config.groups.first { $0.id == String(sel.dropFirst(2)) && isShown($0) }
     }
 
     private func toggleSelected() {
@@ -337,8 +402,19 @@ struct SettingsView: View {
             on.enabled.toggle()
             model.config.replace(s.url, with: on, inGroup: group)
         } else if let g = selectedGroup {
-            if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id) }
+            toggleFold(g)
         }
+    }
+
+    /// For clicks the list doesn't see: those on a row's own controls.
+    private func select(_ row: String) {
+        listFocused = true
+        selection = row
+    }
+
+    private func toggleFold(_ g: ServiceGroup) {
+        if filtering { return }
+        if expanded.contains(g.id) { expanded.remove(g.id) } else { expanded.insert(g.id) }
     }
 
     private func editSelected() {
@@ -358,6 +434,7 @@ struct SettingsView: View {
     }
 
     private func shiftSelected(_ offset: Int) {
+        if filtering { return }
         if let (s, _) = selectedService {
             model.config.shift(s.url, by: offset)
         } else if let g = selectedGroup {
@@ -376,9 +453,18 @@ struct SettingsView: View {
     private func serviceRow(_ service: Binding<ServiceConfig>, in group: String) -> some View {
         let s = service.wrappedValue
         let position = model.config.position(of: s.url)
-        let edit = { editing = ServiceDraft(original: s.url, address: s.url.absoluteString, name: s.name, group: group) }
+        let row = "s:" + s.url.absoluteString
+        let edit = {
+            select(row)
+            editing = ServiceDraft(original: s.url, address: s.url.absoluteString, name: s.name, group: group)
+        }
+        let enabled = Binding(get: { service.wrappedValue.enabled }, set: { service.wrappedValue.enabled = $0; select(row) })
         return HStack {
-            Toggle(s.name, isOn: service.enabled).toggleStyle(.checkbox)
+            HStack(spacing: 5) {
+                // On macOS 26 a click on a checkbox's own label switches it, and a double click would not reach the list.
+                Toggle(s.name, isOn: enabled).toggleStyle(.checkbox).labelsHidden()
+                Text(s.name).accessibilityHidden(true)
+            }
             Spacer()
             Text(s.url.host ?? s.url.absoluteString).foregroundStyle(.secondary)
             pencil("Edit \(s.name)", action: edit)
@@ -386,9 +472,9 @@ struct SettingsView: View {
         }
         .contextMenu {
             Button("Move Up") { model.config.shift(s.url, by: -1) }
-                .disabled(position?.index == 0)
+                .disabled(filtering || position?.index == 0)
             Button("Move Down") { model.config.shift(s.url, by: 1) }
-                .disabled(position.map { $0.index == $0.count - 1 } ?? true)
+                .disabled(filtering || position.map { $0.index == $0.count - 1 } ?? true)
             Menu("Move to Group") {
                 Button("No Group") { moveService(s, to: Config.noGroup) }
                     .disabled(group == Config.noGroup)
@@ -406,7 +492,7 @@ struct SettingsView: View {
 
     private func moveService(_ s: ServiceConfig, to group: String) {
         model.config.replace(s.url, with: s, inGroup: group)
-        if group != Config.noGroup { expanded.insert(group) }
+        if group != Config.noGroup, !filtering { expanded.insert(group) }
     }
 
     private func groupHeader(_ g: ServiceGroup) -> some View {
@@ -414,14 +500,17 @@ struct SettingsView: View {
         return HStack {
             Text(g.name).fontWeight(.medium)
             Spacer()
-            pencil("Edit the group \(g.name)") { editingGroup = GroupDraft(group: g) }
+            pencil("Edit the group \(g.name)") {
+                select("g:" + g.id)
+                editingGroup = GroupDraft(group: g)
+            }
             Grip()
         }
         .contextMenu {
             Button("Move Up") { model.config.shiftGroup(g.id, by: -1) }
-                .disabled(index == 0)
+                .disabled(filtering || index == 0)
             Button("Move Down") { model.config.shiftGroup(g.id, by: 1) }
-                .disabled(index == model.config.groups.count - 1)
+                .disabled(filtering || index == model.config.groups.count - 1)
             Divider()
             Button("Edit…") { editingGroup = GroupDraft(group: g) }
             Button("Delete…") { confirmation = .deleting(g) { model.config.removeGroup(g.id, keepingServices: $0) } }
@@ -434,6 +523,41 @@ struct SettingsView: View {
         f.unitsStyle = .full
         f.allowedUnits = [.second, .minute]
         return f.string(from: TimeInterval(seconds)) ?? "\(seconds) s"
+    }
+}
+
+/// The system search field: magnifier, clear button, Escape clears.
+private struct SearchField: NSViewRepresentable {
+    @Binding var text: String
+    let prompt: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSSearchField {
+        let field = NSSearchField()
+        field.placeholderString = prompt
+        field.setAccessibilityLabel(prompt)
+        field.sendsSearchStringImmediately = true
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.changed)
+        return field
+    }
+
+    func updateNSView(_ field: NSSearchField, context: Context) {
+        context.coordinator.text = $text
+        if field.stringValue != text { field.stringValue = text }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var text: Binding<String>?
+        @objc func changed(_ field: NSSearchField) { text?.wrappedValue = field.stringValue }
+
+        /// The action comes later than the keystroke; a view update in between would put the old text back.
+        func controlTextDidChange(_ note: Notification) {
+            if let field = note.object as? NSSearchField { changed(field) }
+        }
     }
 }
 
@@ -598,7 +722,7 @@ private struct ServiceSheet: View {
         if checking {
             ProgressView().controlSize(.small)
         } else if answers == true {
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("status.json answers")
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).help("Status page answers")
                 .accessibilityLabel("Status page found")
         } else if answers == false {
             Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red).help("No status page at this address")

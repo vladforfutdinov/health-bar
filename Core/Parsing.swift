@@ -62,7 +62,7 @@ struct IncidentIOPage: Decodable {
     }
 }
 
-private func decoder() -> JSONDecoder {
+func decoder() -> JSONDecoder {
     let d = JSONDecoder()
     d.keyDecodingStrategy = .convertFromSnakeCase
     let frac = ISO8601DateFormatter(), plain = ISO8601DateFormatter()

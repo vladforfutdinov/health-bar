@@ -15,6 +15,16 @@ CATALOG = ROOT / "Core" / "Catalog.swift"
 OUT = ROOT / "docs" / "SERVICES.md"
 
 
+# Pages read by Core/CloudFeeds.swift: address -> (platform, feed).
+CLOUD_FEEDS = {
+    "https://health.aws.amazon.com/health/status": ("AWS", "https://health.aws.amazon.com/public/currentevents"),
+    "https://status.cloud.google.com": ("Google", "https://status.cloud.google.com/incidents.json"),
+    "https://status.firebase.google.com": ("Google", "https://status.firebase.google.com/incidents.json"),
+    "https://www.google.com/appsstatus/dashboard": ("Google", "https://www.google.com/appsstatus/dashboard/incidents.json"),
+    "https://ocistatus.oraclecloud.com": ("Oracle", "https://ocistatus.oraclecloud.com/api/v2/status.json"),
+}
+
+
 def get(url):
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "HealthBar-catalog-check"})
     try:
@@ -27,7 +37,10 @@ def get(url):
 
 
 def check(base):
-    """('Statuspage' | 'incident.io' | '?', has history) — the same path the app takes."""
+    """(platform or '?', has history) — the same path the app takes."""
+    if base in CLOUD_FEEDS:
+        platform, feed = CLOUD_FEEDS[base]
+        return (platform if get(feed)[0] == 200 else "?"), False
     host = base.split("//", 1)[1]
     status, body = get(base + "/api/v2/summary.json")
     if status != 200:

@@ -10,7 +10,7 @@ public enum FetchError: Error, LocalizedError {
     }
 }
 
-/// Fetches status pages, detecting per host whether it is Statuspage or incident.io.
+/// Fetches status pages, detecting per host whether it is Statuspage, incident.io or a `CloudFeed`.
 public actor StatusFetcher {
     private enum Platform { case statuspage, incidentIO }
 
@@ -39,6 +39,16 @@ public actor StatusFetcher {
     /// A failed details read keeps the previous details and is retried on the next poll.
     public func poll(_ service: ServiceConfig, _ state: ServiceState, force: Bool, now: Date = Date()) async -> ServiceState {
         var s = state
+        if let feed = CloudFeed(page: service.url) {
+            s.status = await Result {
+                let (status, incidents) = try await read(feed, now: now)
+                s.known = status.level
+                s.details = ServiceDetails(pageURL: service.url, incidents: incidents, uptime: nil)
+                s.detailsAt = now
+                return status
+            }
+            return s
+        }
         s.status = await Result { try await status(service.url) }
         guard case .success(let page) = s.status else { return s }
         let due = force || detailsDue(previous: s.known, current: page.level, lastFetch: s.detailsAt, now: now)
@@ -57,7 +67,15 @@ public actor StatusFetcher {
     /// Checks that `base` serves a status page and returns the page's own name, if it has one.
     /// - Throws: network errors, `FetchError.http`, or `DecodingError` when it is not a status page.
     public func pageName(_ base: URL) async throws -> String? {
-        try await statusJSON(base).page.name
+        if let feed = CloudFeed(page: base) {
+            _ = try await read(feed, now: Date())
+            return feed.name
+        }
+        return try await statusJSON(base).page.name
+    }
+
+    private func read(_ feed: CloudFeed, now: Date) async throws -> (status: PageStatus, incidents: [Incident]) {
+        try feed.decode(await get(feed.url), now: now)
     }
 
     private func statusJSON(_ base: URL) async throws -> StatuspageSummary {
@@ -96,9 +114,9 @@ public actor StatusFetcher {
         return showcaseUptime(batches, days: Self.historyDays, names: summary.componentNames)
     }
 
-    /// Whether `base` looks like a status page: a HEAD of its `status.json` answers 200. Cheap enough to run while typing.
+    /// Whether `base` looks like a status page: a HEAD of its `status.json` or cloud feed answers 200. Cheap enough to run while typing.
     public func answers(_ base: URL) async -> Bool {
-        var req = URLRequest(url: base.appendingPathComponent("api/v2/status.json"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
+        var req = URLRequest(url: CloudFeed(page: base)?.url ?? base.appendingPathComponent("api/v2/status.json"), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         req.httpMethod = "HEAD"
         return ((try? await session.data(for: req))?.1 as? HTTPURLResponse)?.statusCode == 200
     }
