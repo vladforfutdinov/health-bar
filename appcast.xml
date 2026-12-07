@@ -3,17 +3,17 @@
     <channel>
         <title>HealthBar</title>
         <item>
-            <title>0.3.8</title>
-            <pubDate>Sat, 14 Nov 2026 23:22:20 +0000</pubDate>
-            <sparkle:version>51</sparkle:version>
-            <sparkle:shortVersionString>0.3.8</sparkle:shortVersionString>
+            <title>0.3.9</title>
+            <pubDate>Mon, 07 Dec 2026 15:06:28 +0000</pubDate>
+            <sparkle:version>61</sparkle:version>
+            <sparkle:shortVersionString>0.3.9</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description><![CDATA[<h2>Fixes</h2>
+            <description><![CDATA[<h2>Services</h2>
 <ul>
-<li><strong>No empty band on the right of the menu.</strong> With several services in trouble the menu grew wider than its rows; it now fits them.</li>
+<li><strong>54 more built-in status pages</strong>, 113 in all, and a new <em>Payments, commerce</em> group: Stripe, Plaid, Coinbase, Shopify, Squarespace. Among the others: Notion, Atlassian, Snowflake, Elastic, LaunchDarkly, Cerebras, Runway, Stability AI. They appear unchecked; check the ones you use in Settings.</li>
 </ul>]]></description>
-            <enclosure url="https://github.com/vladforfutdinov/health-bar/releases/download/v0.3.8/HealthBar.zip" length="1635763" type="application/octet-stream" sparkle:edSignature="eiG9NHRNCZMQrfk4ebtl1YPd5aE9hC+27WQG54UBtoS2OTUR+fzTl+btJ3tOgkmSmp4/mUle9YGxdqMGunQKBQ=="/>
+            <enclosure url="https://github.com/vladforfutdinov/health-bar/releases/download/v0.3.9/HealthBar.zip" length="1636673" type="application/octet-stream" sparkle:edSignature="SCar4cOTfeVDDzviIU29LNItknrSqY+k7TFkslKyeixZpmWTE3LcLn/8kBF+BRM7Sm8qxDDkd0fjHsSnjb8vCw=="/>
         </item>
     </channel>
 </rss>
