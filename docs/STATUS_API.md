@@ -6,29 +6,12 @@ What a status page must serve for HealthBar to show it. This is the subset of th
 
 | Endpoint | Required | Drives |
 |----------|----------|--------|
-| `<base>/api/v2/status.json` | yes | service status, polled at the *Check status every* interval |
-| `<base>/api/v2/summary.json` | yes | active incidents (the row's third line and tooltip), component list |
+| `<base>/api/v2/summary.json` | yes | service status, active incidents (the row's third line and tooltip), component list; polled at the *Check status every* interval |
 | `<base>/proxy/<host>/component_impacts` or `<base>/uptime_showcase` | no | 30-day strip and uptime % |
 
-A page serving only the two required files shows status and incidents, without the strip.
-
-## `status.json`
-
-```json
-{
-  "page": { "url": "https://status.example.com" },
-  "status": { "indicator": "none", "description": "All Systems Operational" }
-}
-```
-
-- `page.url` — required.
-- `page.name` — optional; names a service added without a name.
-- `status.indicator` — `none` | `minor` | `major` | `critical` | `maintenance`.
-- `status.description` — required, shown as the row's text.
+A page serving only the required file shows status and incidents, without the strip.
 
 ## `summary.json`
-
-`status.json` plus:
 
 ```json
 {
@@ -45,7 +28,11 @@ A page serving only the two required files shows status and incidents, without t
 }
 ```
 
-- `components`, `incidents`, `scheduled_maintenances` — optional arrays.
+- `page.url` — required.
+- `page.name` — optional; names a service added without a name.
+- `status.indicator` — `none` | `minor` | `major` | `critical` | `maintenance`.
+- `status.description` — required, shown as the row's text.
+- `components`, `incidents`, `scheduled_maintenances` — optional arrays; an entry that lacks a required field is skipped.
 - Component: `id`, `name` required; `group` (bool) and `group_id` optional. Leaf components (`group` not `true`) are the ones asked for uptime; a leaf in a group is labelled `Group · Name`. With a `status` (`operational`, `under_maintenance`, `degraded_performance`, `partial_outage`, `major_outage`) a leaf can be chosen under Watch in the service sheet; an incident then says which ones it affects in its own optional `components`: `[{ "id": … }]`.
 - Incident: `name` and `status` required, shown as `name — status`. `started_at` or `created_at` (for a maintenance, `scheduled_for`), ISO 8601, adds how long it has lasted. Other fields are ignored.
 - `incidents` must list unresolved incidents only — every entry is shown as active.
@@ -53,7 +40,7 @@ A page serving only the two required files shows status and incidents, without t
 
 ## Uptime strip (optional)
 
-HealthBar first tries the incident.io feed; a `404` there switches the page to the Statuspage feed for the rest of the session. Both feeds are undocumented internals of those platforms — the shapes below are what HealthBar reads, not a published contract.
+HealthBar first tries the incident.io feed; a `404` there switches the page to the Statuspage feed until a request to it fails. Both feeds are undocumented internals of those platforms — the shapes below are what HealthBar reads, not a published contract.
 
 ### incident.io: `component_impacts`
 

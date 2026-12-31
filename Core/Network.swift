@@ -76,7 +76,8 @@ public struct RecoveryWatch: Sendable {
     /// Forgotten and not read since: whether they are down is not known yet.
     private var unread: Set<URL> = []
 
-    public init() {}
+    /// - Parameter down: services last known to be down, waited for even if their next read fails.
+    public init(down: [URL] = []) { pending = Set(down) }
 
     /// Whether `state` was read as degraded or worse.
     public static func isDown(_ state: ServiceState) -> Bool {

@@ -233,3 +233,13 @@ The Settings list shows the number of components for unchecked services too, so 
 ## 2026-12-31-web-addresses-only
 
 A click opened whatever `page.url` a status page sent, `file:` and app schemes included. Now only http(s) addresses with a host are opened, and a page that sends another kind is opened at its configured address. The host isn't required to match the service's: a page may name another domain as its own.
+
+## 2026-12-31-audit-fixes
+
+From a whole-product audit. `status.json` was read on every poll and `summary.json` hourly or on a level change, so an incident on a page that stays green was unseen for up to an hour, and one failed summary read left an outage without its reason as long. The summary is now read on every poll: at most 41 KB compressed among the catalog pages (OVH), 540 KB for all of them.
+
+A page that reports all operational with an incident open stays green, with the incident in the third line. Supabase and MongoDB did so on this day, MongoDB since September: coloured by incidents it would have been red for four months, and red would stop meaning anything.
+
+An answer is cut off at 8 MB unpacked: 1 MB of gzip unpacked to 1 GB and took 2.2 GB of memory. The largest real answer seen is 1.8 MB, an `uptime_showcase`. Text from pages is cut too, since a long one widens the menu.
+
+LangSmith is out of the catalog. Its page moved to regional subpages whose `status.json` holds nulls; the root page answers but lists no components and showed no trace of a regional incident two days earlier, so it could stay green through an outage.

@@ -40,7 +40,6 @@ The status pages HealthBar lists in Settings, checked 2026-12-07. ✓ in *Defaul
 | Ideogram | <https://status.ideogram.ai> | Statuspage |  | ✓ |
 | Jina AI | <https://status.jina.ai> | Statuspage |  | ✓ |
 | Lambda | <https://status.lambda.com> | incident.io |  | ✓ |
-| LangSmith | <https://global.status.smith.langchain.com/gcp-us> | Statuspage |  | — |
 | Nomic | <https://status.nomic.ai> | incident.io |  | ✓ |
 | Retell AI | <https://status.retellai.com> | Statuspage |  | ✓ |
 | Runway | <https://status.runwayml.com> | Statuspage |  | ✓ |

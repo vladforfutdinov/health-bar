@@ -1,6 +1,6 @@
 import Foundation
 
-/// Statuspage `/api/v2/status.json` and `/api/v2/summary.json`; incident.io serves compatible copies.
+/// Statuspage `/api/v2/summary.json`; incident.io serves a compatible copy.
 struct StatuspageSummary: Decodable {
     struct Page: Decodable { let name: String?; let url: URL }
     struct Status: Decodable { let indicator: String; let description: String }
@@ -18,9 +18,12 @@ struct StatuspageSummary: Decodable {
 
     let page: Page
     let status: Status
-    let components: [Component]?
-    let incidents: [Event]?
-    let scheduledMaintenances: [Event]?
+    let components: [Lossy<Component>]?
+    let incidents: [Lossy<Event>]?
+    let scheduledMaintenances: [Lossy<Event>]?
+
+    /// The readable ones.
+    private var parts: [Component] { (components ?? []).compactMap(\.value) }
 }
 
 /// Statuspage `/uptime_showcase?components=<ids>`: the page's own uptime-bar feed, undocumented.
@@ -61,8 +64,8 @@ struct IncidentIOPage: Decodable {
     var componentNames: [String: String] {
         var names: [String: String] = [:]
         for item in summary.structure.items {
-            if let c = item.component { names[c.componentId] = c.name }
-            if let g = item.group { for c in g.components { names[c.componentId] = "\(g.name) · \(c.name)" } }
+            if let c = item.component { names[c.componentId] = c.name.capped(200) }
+            if let g = item.group { for c in g.components { names[c.componentId] = "\(g.name) · \(c.name)".capped(200) } }
         }
         return names
     }
@@ -117,21 +120,21 @@ extension StatuspageSummary {
     }
 
     /// Leaf component ids for `/uptime_showcase`; a group id would expand to its children again.
-    var componentIDs: [String] { (components ?? []).filter { $0.group != true }.map(\.id) }
+    var componentIDs: [String] { parts.filter { $0.group != true }.map(\.id) }
 
     /// Leaf component id → `Group · Component`, or the bare name outside a group.
     var componentNames: [String: String] {
-        let all = components ?? []
+        let all = parts
         let groups = Dictionary(all.filter { $0.group == true }.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
         return Dictionary(all.filter { $0.group != true }.map { c in
-            (c.id, c.groupId.flatMap { groups[$0] }.map { "\($0) · \(c.name)" } ?? c.name)
+            (c.id, (c.groupId.flatMap { groups[$0] }.map { "\($0) · \(c.name)" } ?? c.name).capped(200))
         }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Components that can be followed: the leaves with a readable status, without GitHub's "Visit
     /// www.githubstatus.com for more information", a note entered as a component.
     private var followable: [(id: String, status: String)] {
-        (components ?? []).filter { $0.group != true && !($0.name.hasPrefix("Visit ") && $0.name.hasSuffix(" for more information")) }.compactMap { c in c.status?.value.map { (c.id, $0) } }
+        parts.filter { $0.group != true && !($0.name.hasPrefix("Visit ") && $0.name.hasSuffix(" for more information")) }.compactMap { c in c.status?.value.map { (c.id, $0) } }
     }
 
     /// Sorted by name, which also keeps a group's components together.
@@ -152,7 +155,7 @@ extension StatuspageSummary {
             PageStatus(level: Level(componentStatus: worst), description: worst.replacingOccurrences(of: "_", with: " ").capitalized),
             Watching(names: chosen.map { names[$0.id] ?? $0.id }, elsewhere: all.filter {
                 !ids.contains($0.id) && Level(componentStatus: $0.status) != .ok
-            }.map { "\(names[$0.id] ?? $0.id) — \($0.status.replacingOccurrences(of: "_", with: " "))" }))
+            }.map { "\(names[$0.id] ?? $0.id) — \($0.status.capped(80).replacingOccurrences(of: "_", with: " "))" }))
     }
 
     private func severity(_ status: String) -> (Int, Int) {
@@ -169,10 +172,10 @@ extension StatuspageSummary {
             let affected = Set(event.components?.value?.map(\.id) ?? []).intersection(leaves)
             return affected.isEmpty ? watched.status.level != .ok : !affected.isDisjoint(with: ids)
         }
-        let current = (incidents ?? []).map {
+        let current = (incidents ?? []).compactMap(\.value).map {
             Incident(name: $0.name, stage: $0.status, watched: isWatched($0), since: $0.startedAt?.value ?? $0.createdAt?.value)
         }
-        let maintenance = (scheduledMaintenances ?? []).filter { $0.status == "in_progress" }.map {
+        let maintenance = (scheduledMaintenances ?? []).compactMap(\.value).filter { $0.status == "in_progress" }.map {
             Incident(name: $0.name, stage: $0.status, watched: isWatched($0), since: $0.scheduledFor?.value)
         }
         return ServiceDetails(pageURL: page.url.isWeb ? page.url : nil, incidents: current + maintenance, uptime: uptime, watching: watched?.watching, componentTotal: followable.count)

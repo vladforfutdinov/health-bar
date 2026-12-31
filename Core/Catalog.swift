@@ -35,7 +35,6 @@ extension Config {
             ("Ideogram", "https://status.ideogram.ai", false),
             ("Jina AI", "https://status.jina.ai", false),
             ("Lambda", "https://status.lambda.com", false),
-            ("LangSmith", "https://global.status.smith.langchain.com/gcp-us", false),
             ("Nomic", "https://status.nomic.ai", false),
             ("Retell AI", "https://status.retellai.com", false),
             ("Runway", "https://status.runwayml.com", false),

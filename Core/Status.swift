@@ -39,6 +39,14 @@ public struct Incident: Equatable, Sendable {
     /// When it began, if the page says so.
     public var since: Date?
 
+    init(name: String, stage: String, longRunning: Bool = false, watched: Bool = true, since: Date? = nil) {
+        self.name = name.capped(300)
+        self.stage = stage.capped(300)
+        self.longRunning = longRunning
+        self.watched = watched
+        self.since = since
+    }
+
     /// `name — stage · 35 min`.
     public func line(now: Date = Date()) -> String {
         "\(name) — \(stage)" + (since.flatMap { age(since: $0, now: now) }.map { " · " + $0 } ?? "")
@@ -56,10 +64,23 @@ public func age(since: Date, now: Date = Date()) -> String? {
     }
 }
 
-/// The page-wide indicator from `/api/v2/status.json`.
+extension String {
+    /// Text from a page, cut to `length`: it goes into the menu, which grows with its rows.
+    /// Counts scalars, since one character can hold any number of combining marks.
+    func capped(_ length: Int) -> String {
+        unicodeScalars.count > length ? String(unicodeScalars.prefix(length)) + "…" : self
+    }
+}
+
+/// The page-wide indicator.
 public struct PageStatus: Equatable, Sendable {
     public var level: Level
     public var description: String
+
+    init(level: Level, description: String) {
+        self.level = level
+        self.description = description.capped(80)
+    }
 }
 
 /// Time one component spent in one non-operational status during a day.
@@ -69,6 +90,12 @@ public struct Outage: Equatable, Sendable {
     /// Component status as the platform names it, e.g. `major_outage`, `partial_outage`, `degraded_performance`.
     public var status: String
     public var seconds: TimeInterval
+
+    init(component: String, status: String, seconds: TimeInterval) {
+        self.component = component.capped(200)
+        self.status = status.capped(80)
+        self.seconds = seconds
+    }
 
     public var level: Level { Level(componentStatus: status) }
 }
@@ -95,12 +122,12 @@ public struct Uptime: Equatable, Sendable {
     public var percent: Double
 }
 
-/// What is read on the slow schedule: active incidents and the uptime strip.
+/// Active incidents, read on every poll, and the uptime strip, read on the slow schedule.
 public struct ServiceDetails: Equatable, Sendable {
     /// The page's own address for people; `nil` when it isn't a web one, since a click opens it.
     public var pageURL: URL?
     public var incidents: [Incident]
-    /// `nil` when the history endpoint failed; the strip is then left out.
+    /// `nil` when the history endpoint has not answered yet or the page has no history; the strip is then left out.
     public var uptime: Uptime?
     /// Set when the service follows chosen components and all of them are on the page.
     public var watching: Watching?
@@ -133,15 +160,18 @@ public struct ServiceState: Sendable {
     /// Last successfully read level, kept through failed reads so a change is still detected.
     public var known: Level?
     public var details: ServiceDetails?
-    public var detailsAt: Date?
+    /// When the strip was last asked for.
+    public var stripAt: Date?
 
     public init() {}
 }
 
-/// Details are read hourly, and at once when the level changes.
-public func detailsDue(previous: Level?, current: Level, lastFetch: Date?, now: Date) -> Bool {
-    guard let previous, let lastFetch, previous == current else { return true }
-    return now.timeIntervalSince(lastFetch) >= 3600
+let stripInterval: TimeInterval = 3600
+
+/// The uptime strip is read hourly, and at once when the level changes.
+public func stripDue(previous: Level?, current: Level, lastRead: Date?, now: Date) -> Bool {
+    guard let previous, let lastRead, previous == current else { return true }
+    return now.timeIntervalSince(lastRead) >= stripInterval
 }
 
 /// Indices of `states` for the menu: problems first, worst first, failed reads after them; the rest, loading ones

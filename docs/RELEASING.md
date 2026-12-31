@@ -2,7 +2,7 @@
 
 A release is a git tag `vX.Y.Z`. Pushing it runs `.github/workflows/build.yml`: `swift test`, build, Developer ID signing (Hardened Runtime), notarization, stapling, a GitHub Release with `HealthBar.dmg` + `HealthBar.zip`, the Sparkle appcast on `gh-pages`, and the Homebrew cask bump.
 
-Manual `workflow_dispatch` runs without `release` build ad-hoc, skip notarization and need no secrets; the result is an Actions artifact. Pushes to `main` and PRs run only the test job.
+Manual `workflow_dispatch` runs without `release` build ad-hoc, skip notarization and need no secrets; the result is an Actions artifact. Pushes to `main` and PRs run nothing: run `swift test` locally.
 
 ## One-time: repository secrets
 
@@ -32,8 +32,8 @@ Generate a key pair dedicated to HealthBar (never reuse another app's). Installe
 
 ```sh
 WITH_SPARKLE=1 HEALTHBAR_FEED_URL=https://healthbar.forfutdinov.com/appcast.xml HEALTHBAR_SU_PUBLIC_KEY=x ./scripts/build.sh   # fetches the Sparkle tools into .sparkle/
-.sparkle/*/bin/generate_keys -p                  # keychain account "ed25519": creates the pair, prints the PUBLIC key
-.sparkle/*/bin/generate_keys -x sparkle_private.key   # exports the private key; the file contents are the secret
+.sparkle/*/bin/generate_keys --account healthbar                          # creates the pair, prints the PUBLIC key
+.sparkle/*/bin/generate_keys --account healthbar -x sparkle_private.key   # exports the private key; the file contents are the secret
 ```
 
 - Variable `HEALTHBAR_SU_PUBLIC_KEY`: the public key (also in `scripts/identity.env` for local Sparkle builds).

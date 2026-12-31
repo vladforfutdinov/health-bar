@@ -391,7 +391,7 @@ struct SettingsView: View {
                 let imported = try Config.importing(Data(contentsOf: url))
                 confirmation = Confirmation(
                     title: "Replace your services with “\(url.deletingPathExtension().lastPathComponent)”?",
-                    message: "Services, groups and the check interval are replaced by the file’s. This can’t be undone; export first to keep the current ones.",
+                    message: "Services, groups, the check interval and the network status settings are replaced by the file’s. This can’t be undone; export first to keep the current ones.",
                     choices: [Confirmation.Choice(title: "Replace") {
                         model.config = imported
                         clearFilter()

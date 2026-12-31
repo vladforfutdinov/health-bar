@@ -18,7 +18,7 @@ With *Show network status in the icon* on (Settings, off by default), a dot in t
 
 ## Menu
 
-Eight and a half services show at once; the rest scroll. Services with problems come first, worst first, then unreachable ones; the rest follow the order in Settings. Rows keep their places while the menu is open. Each service row shows its status and opens the status page. A service with an active incident or a fetch error gets a third line with the first incident, how long ago it began if the page says so (and how many more), or the error; the full list is in its tooltip. Under it a 30-day strip (one bar per day, worst component that day) and the uptime of its least available component. Hovering a bar lists that day's affected components with status and duration.
+Eight and a half services show at once; the rest scroll. Services with problems come first, worst first, then unreachable ones; the rest follow the order in Settings. Rows keep their places while the menu is open. Each service row shows its status and opens the status page. A service with an active incident or a fetch error gets a third line with the first incident, how long ago it began if the page says so (and how many more), or the error; the first 8 are in its tooltip. A page that says all is operational while it lists an incident stays green, with the incident in that line. Under it a 30-day strip (one bar per day, worst component that day) and the uptime of its least available component. Hovering a bar lists that day's affected components with status and duration.
 
 While a service is degraded or down, *Notify When Resolved* is in the menu: it sends one notification once every such service has recovered, those that fail meanwhile included. Choosing it again turns it off; quitting HealthBar forgets it. macOS asks for the permission the first time.
 
@@ -39,7 +39,7 @@ Menu → Settings… (⌘,); Escape closes it. The window can be made taller; it
   - Filter by name: the field above the list leaves only matching services, in their groups. Reordering is off meanwhile. Escape in the field clears it.
   - Keyboard: Tab into the list, arrows to move, Space to check a service or fold a group, Return to edit, Delete to delete, ⌘↑/↓ to move.
   - Deleted built-in pages stay deleted; pages added to the built-in list in later versions appear unchecked. The full list, with which pages publish uptime history: [SERVICES.md](SERVICES.md).
-  - Import… / Export… save the whole configuration (services, groups, interval) as JSON and load it back.
+  - Import… / Export… save the whole configuration (services, groups, interval, network status settings) as JSON and load it back.
 - **Check status every**: 30 seconds to 15 minutes.
 - **Launch at Login**.
 - **Show network status in the icon**, and the addresses to ping: see [Icon](#icon).
@@ -51,9 +51,7 @@ Any Atlassian Statuspage or incident.io status page works, and so do the AWS, Az
 
 | What | Statuspage | incident.io | When |
 |---|---|---|---|
-| Status | `<url>/api/v2/status.json` | same | every *Check status every* (1 minute by default) |
-| Incidents | `<url>/api/v2/summary.json` | same | with the strip |
-| Selected components: status and incidents | `<url>/api/v2/summary.json` | same | every *Check status every*, instead of `status.json` |
+| Status, incidents, components | `<url>/api/v2/summary.json` | same | every *Check status every* (1 minute by default) |
 | Strip | `<url>/uptime_showcase?components=<ids>` (ids and names from the summary) | `<url>/proxy/<host>/component_impacts`, names from `<url>/proxy/<host>` | at launch, then hourly, and at once when the status changes |
 
 Cloud providers with a format of their own are recognised by address and read in one request at the *Check status every* interval, without a strip:
@@ -68,4 +66,4 @@ Cloud providers with a format of their own are recognised by address and read in
 
 An AWS event with no update for 7 days stays in the tooltip but no longer affects the status: AWS keeps some regional events open for months. So does an Azure entry without affected services or regions: those are notices, and some stay up for days.
 
-The strip endpoints are the pages' own undocumented feeds; if one fails the strip is left out. The platform is detected by `component_impacts` answering 404 on Statuspage hosts.
+The strip endpoints are the pages' own undocumented feeds; if one fails the previous strip stays (after Refresh there is none, and the strip is left out), and it is asked for again in 5 minutes, or in an hour if the page refused the request (HTTP 4xx). The platform is detected by `component_impacts` answering 404 on Statuspage hosts.

@@ -282,7 +282,9 @@ public struct Config: Codable, Equatable, Sendable {
 
     /// The nearest of `refreshChoices`; on a tie the longer one.
     static func snapped(_ seconds: Int) -> Int {
-        refreshChoices.min { (abs($0 - seconds), -$0) < (abs($1 - seconds), -$1) }!
+        // Clamped first: the distance to an imported `Int.min` overflows.
+        let seconds = min(max(seconds, refreshChoices.first!), refreshChoices.last!)
+        return refreshChoices.min { (abs($0 - seconds), -$0) < (abs($1 - seconds), -$1) }!
     }
 }
 

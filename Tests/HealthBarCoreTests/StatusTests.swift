@@ -203,6 +203,102 @@ final class StatusTests: XCTestCase {
         XCTAssertTrue(Stub.asked.contains("/uptime_showcase?components=a"), "back to the selection: its own strip")
     }
 
+    func testPollingWholePage() async throws {
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [Stub.self]
+        let fetcher = StatusFetcher(session: URLSession(configuration: setup))
+        let summary = { (indicator: String, incidents: String) in
+            #"{"page":{"url":"https://example.com"},"status":{"indicator":"\#(indicator)","description":"D"},"components":[{"id":"a","name":"A","status":"operational"}],"incidents":[\#(incidents)]}"#
+        }
+        let strip = { (percent: Double) in #"{"values":[{"component":"a","thirty":\#(percent)}],"timelines":{"a":{"days":[{"date":"2026-12-01","outages":{}}]}}}"# }
+        let service = ServiceConfig(name: "E", url: URL(string: "https://example.com")!), start = date("2026-12-31T12:00:00Z")
+        func poll(_ state: ServiceState, minute: Double, force: Bool = false) async -> ServiceState {
+            Stub.asked = []
+            return await fetcher.poll(service, state, force: force, now: start.addingTimeInterval(minute * 60))
+        }
+        Stub.bodies = ["/api/v2/summary.json": summary("none", ""), "/uptime_showcase": strip(99.5)]
+        var state = await poll(ServiceState(), minute: 0)
+        XCTAssertEqual(state.details?.uptime?.percent, 99.5)
+
+        Stub.bodies["/api/v2/summary.json"] = summary("none", #"{"name":"New","status":"investigating"}"#)
+        state = await poll(state, minute: 1)
+        XCTAssertEqual(state.details?.incidents.map(\.name), ["New"], "seen at once though the page stays green")
+        XCTAssertEqual(try state.status?.get().level, .ok)
+        XCTAssertEqual(Stub.asked, ["/api/v2/summary.json"], "one request between strips")
+
+        Stub.bodies["/api/v2/summary.json"] = nil
+        state = await poll(state, minute: 2)
+        XCTAssertThrowsError(try state.status?.get())
+        XCTAssertEqual(state.known, .ok)
+
+        Stub.bodies = ["/api/v2/summary.json": summary("major", ""), "/uptime_showcase": "busy"]
+        state = await poll(state, minute: 3)
+        XCTAssertEqual(try state.status?.get().level, .outage)
+        XCTAssertEqual(state.details?.incidents, [], "not the ones read before")
+        XCTAssertTrue(Stub.asked.contains("/uptime_showcase?components=a"), "another level: the strip is due")
+        XCTAssertEqual(state.details?.uptime?.percent, 99.5, "a failed strip read keeps the strip")
+
+        Stub.bodies["/proxy/example.com/component_impacts"] = #"{"component_impacts":[]}"#
+        state = await poll(state, minute: 7)
+        XCTAssertEqual(Stub.asked, ["/api/v2/summary.json"], "not yet 5 minutes")
+        state = await poll(state, minute: 8)
+        XCTAssertEqual(state.details?.uptime?.percent, 100, "the page moved to incident.io")
+        state = await poll(state, minute: 67)
+        XCTAssertEqual(Stub.asked, ["/api/v2/summary.json"], "not yet an hour")
+        state = await poll(state, minute: 67, force: true)
+        XCTAssertGreaterThan(Stub.asked.count, 1, "forced")
+
+        Stub.bodies["/proxy/example.com/component_impacts"] = nil
+        let narrowed = ServiceConfig(name: "E", url: service.url, components: ["a"])
+        state = await fetcher.poll(narrowed, state, force: false, now: start.addingTimeInterval(68 * 60))
+        XCTAssertNotNil(state.details?.watching)
+        XCTAssertNil(state.details?.uptime, "the kept strip was of the whole page")
+
+        Stub.bodies["/uptime_showcase"] = nil
+        state = await poll(state, minute: 69)
+        XCTAssertTrue(Stub.asked.contains("/uptime_showcase?components=a"), "back to the whole page")
+        state = await poll(state, minute: 128)
+        XCTAssertEqual(Stub.asked, ["/api/v2/summary.json"], "refused with 404: not yet an hour")
+        state = await poll(state, minute: 129)
+        XCTAssertGreaterThan(Stub.asked.count, 1)
+    }
+
+    func testAnswerTooLarge() async throws {
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [Stub.self]
+        let fetcher = StatusFetcher(session: URLSession(configuration: setup)), url = URL(string: "https://example.com")!
+        let page = #"{"page":{"name":"\#(String(repeating: "n", count: 100))","url":"https://example.com"},"status":{"indicator":"none","description":""}}"#
+        Stub.bodies = ["/api/v2/summary.json": page + String(repeating: " ", count: StatusFetcher.maxBytes - page.utf8.count)]
+        let name = try await fetcher.pageName(url)
+        XCTAssertEqual(name, String(repeating: "n", count: 80) + "…")
+        Stub.bodies["/api/v2/summary.json"]! += " "
+        do { _ = try await fetcher.pageName(url); XCTFail("read whole") } catch FetchError.tooLarge {}
+    }
+
+    func testUnreadableEntriesAreSkipped() throws {
+        let json = #"{"page":{"url":"https://a.com"},"status":{"indicator":"minor","description":"D"},"components":[{"id":"a","name":null,"status":"operational"},{"id":"b","name":"B","status":"operational"}],"incidents":[{"name":null},{"name":"I","status":"s"}]}"#
+        let page = try decodeStatuspage(Data(json.utf8))
+        XCTAssertEqual(page.pageStatus.level, .degraded)
+        XCTAssertEqual(page.pageComponents().map(\.id), ["b"])
+        XCTAssertEqual(page.details(uptime: nil).incidents.map(\.name), ["I"])
+    }
+
+    func testLongTextFromPagesIsCut() throws {
+        let long = String(repeating: "x", count: 1000)
+        let summary = try decodeStatuspage(Data(#"{"page":{"url":"https://a.com"},"status":{"indicator":"none","description":""},"components":[{"id":"a","name":"A","status":"operational"},{"id":"b","name":"\#(long)","status":"\#(long)"}]}"#.utf8))
+        XCTAssertEqual(summary.pageComponents().map(\.name.count), [1, 201])
+        XCTAssertEqual(summary.watched(["a"])?.watching.elsewhere.map(\.count), [201 + 3 + 81])
+        let io = try decodeIncidentIOPage(Data(#"{"summary":{"structure":{"items":[{"component":{"component_id":"a","name":"\#(long)"}},{"group":{"name":"G","components":[{"component_id":"b","name":"\#(long)"}]}}]}}}"#.utf8))
+        XCTAssertEqual(io.componentNames.mapValues(\.count), ["a": 201, "b": 201])
+        let outage = Outage(component: long, status: long, seconds: 1)
+        XCTAssertEqual([outage.component.count, outage.status.count], [201, 81])
+        XCTAssertEqual(Incident(name: "", stage: long).stage.count, 301)
+        XCTAssertEqual(("x" + String(repeating: "\u{301}", count: 1000)).capped(3).unicodeScalars.count, 4)
+        XCTAssertEqual(PageStatus(level: .ok, description: long).description.count, 81)
+        XCTAssertEqual(Incident(name: long, stage: long).name.count, 301)
+        XCTAssertEqual("abc".capped(3), "abc")
+    }
+
     func testFollowedComponentsOnIncidentIO() async throws {
         let setup = URLSessionConfiguration.ephemeral
         setup.protocolClasses = [Stub.self]
@@ -312,6 +408,10 @@ final class StatusTests: XCTestCase {
         XCTAssertNil(again.update(services, states(ok, down, ok)))
         XCTAssertNil(again.update(services, states(down, down, ok)), "a fails again")
         XCTAssertEqual(again.update(services, states(ok, ok, ok)), ["a", "b"], "named once")
+        var refreshed = RecoveryWatch(down: [services[0].url])
+        XCTAssertNil(refreshed.update(services, [:]), "started during a refresh")
+        XCTAssertNil(refreshed.update(services, states(failed, ok, ok)), "known to be down before, and not read since")
+        XCTAssertEqual(refreshed.update(services, states(ok, ok, ok)), ["a"])
         let twins = ["a", "b"].map { ServiceConfig(name: "Status", url: URL(string: "https://\($0).com")!) }
         var same = RecoveryWatch()
         XCTAssertNil(same.update(twins, states(down, down, ok)))
@@ -397,7 +497,7 @@ final class StatusTests: XCTestCase {
     func testDetailsSchedule() {
         let t0 = date("2026-11-10T12:00:00Z")
         func due(_ prev: Level?, _ cur: Level, after minutes: Double?) -> Bool {
-            detailsDue(previous: prev, current: cur, lastFetch: minutes.map { _ in t0 }, now: t0.addingTimeInterval((minutes ?? 0) * 60))
+            stripDue(previous: prev, current: cur, lastRead: minutes.map { _ in t0 }, now: t0.addingTimeInterval((minutes ?? 0) * 60))
         }
         XCTAssertTrue(due(nil, .ok, after: 1), "first status read")
         XCTAssertTrue(due(.ok, .ok, after: nil), "never fetched")
@@ -601,6 +701,7 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(Config.snapped(60), 60)
         XCTAssertEqual(Config.snapped(90), 120, "tie goes to the longer interval")
         XCTAssertEqual(Config.snapped(100_000), 900)
+        XCTAssertEqual([Int.min, .max].map(Config.snapped), [30, 900])
     }
 
     private func read(_ page: String, _ json: String, encoding: String.Encoding = .utf8) throws -> (status: PageStatus, incidents: [Incident]) {

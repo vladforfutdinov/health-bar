@@ -585,7 +585,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         poll(config.services.filter { inFlight[$0.url] == nil }, force: force)
     }
 
-    /// Each of `services` reads its status, details following per `detailsDue` unless `force`; a request already in
+    /// Each of `services` is read, its strip per `stripDue` unless `force`; a request already in
     /// flight for one of them is superseded.
     private func poll(_ services: [ServiceConfig], force: Bool) {
         let fetcher = fetcher
@@ -601,7 +601,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        if inFlight.isEmpty { updatedAt = Date() }
+        // Nothing to read, or the last one still loading was removed; otherwise the time is that of a read.
+        if inFlight.isEmpty, updatedAt == nil { updatedAt = Date() }
         render()
     }
 
@@ -685,9 +686,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.removeAllItems()
         menuStale = false
         if !menuOpen || rowOrder.count != config.services.count {
-            let order = problemsFirst(config.services.map { states[$0.url] ?? ServiceState() })
-            if order != rowOrder { listScroll = 0 }
-            rowOrder = order
+            rowOrder = problemsFirst(config.services.map { states[$0.url] ?? ServiceState() })
         }
         let rows = rowOrder.map { index in
             let service = config.services[index]
@@ -834,7 +833,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return white
     }
 
-    /// A service row's first line, its tooltip (the failure, or every active incident) and the page it opens.
+    /// A service row's first line, its tooltip (the failure, or the active incidents) and the page it opens.
     private func serviceHead(_ service: ServiceConfig, _ state: ServiceState) -> (title: NSAttributedString, tip: String?, url: URL) {
         let url = state.details?.pageURL ?? service.url
         switch state.status {
@@ -846,7 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return (titled("\(service.name) — unreachable", Glyph.dashed(Glyph.color(nil)), color: .secondaryLabelColor), error.localizedDescription, url)
         case .success(let page):
             let incidents = state.details?.incidents ?? []
-            var lines = incidents.filter(\.watched).map { $0.line() }
+            var lines = [incidents.filter(\.watched).map { $0.line() }].filter { !$0.isEmpty }.map { Self.short($0, separator: "\n") }
             var count = ""
             if let watching = state.details?.watching {
                 count = " \(watching.names.count) of \(state.details?.componentTotal ?? 0)"
@@ -1011,7 +1010,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             render()
             return
         }
-        recovery = RecoveryWatch()
+        recovery = RecoveryWatch(down: config.services.map(\.url).filter { (states[$0]?.known ?? .ok) >= .degraded })
         render()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
             guard !granted else { return }
@@ -1144,6 +1143,8 @@ extension AppDelegate: NSMenuDelegate {
         menuOpen = false
         menuStale = true
         lastHighlighted = nil
+        // Problems are at the top.
+        listScroll = 0
         serviceList?.clearHighlight()
     }
 }
