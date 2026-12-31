@@ -175,7 +175,7 @@ extension StatuspageSummary {
         let maintenance = (scheduledMaintenances ?? []).filter { $0.status == "in_progress" }.map {
             Incident(name: $0.name, stage: $0.status, watched: isWatched($0), since: $0.scheduledFor?.value)
         }
-        return ServiceDetails(pageURL: page.url, incidents: current + maintenance, uptime: uptime, watching: watched?.watching, componentTotal: followable.count)
+        return ServiceDetails(pageURL: page.url.isWeb ? page.url : nil, incidents: current + maintenance, uptime: uptime, watching: watched?.watching, componentTotal: followable.count)
     }
 }
 

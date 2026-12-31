@@ -95,6 +95,15 @@ final class StatusTests: XCTestCase {
         XCTAssertNil(s.incidents[0].since)
     }
 
+    func testOnlyWebPageAddressesAreOpened() throws {
+        for (url, web) in [("https://example.com/x", true), ("HTTP://example.com", true), ("file:///System/Applications/Calculator.app", false),
+                           ("x-apple.systempreferences:com.apple.preference", false), ("javascript:alert(1)", false), ("https:///x", false)] {
+            let json = #"{"page":{"url":"\#(url)"},"status":{"indicator":"none","description":""}}"#
+            let details = try decodeStatuspage(Data(json.utf8)).details(uptime: nil)
+            XCTAssertEqual(details.pageURL, web ? URL(string: url) : nil, url)
+        }
+    }
+
     func testIncidentStart() throws {
         let json = """
         {"page":{"url":"https://example.com"},"status":{"indicator":"minor","description":""},

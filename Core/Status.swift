@@ -97,7 +97,8 @@ public struct Uptime: Equatable, Sendable {
 
 /// What is read on the slow schedule: active incidents and the uptime strip.
 public struct ServiceDetails: Equatable, Sendable {
-    public var pageURL: URL
+    /// The page's own address for people; `nil` when it isn't a web one, since a click opens it.
+    public var pageURL: URL?
     public var incidents: [Incident]
     /// `nil` when the history endpoint failed; the strip is then left out.
     public var uptime: Uptime?

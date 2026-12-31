@@ -730,7 +730,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Read, but the page publishes no per-day history (uptime display off, or the feed refused).
                 stripText: row.state.details != nil && row.uptime == nil ? "No uptime history" : nil)
             let url = row.head.url
-            view.onClick = { NSWorkspace.shared.open(url) }
+            view.onClick = { Self.openPage(url) }
             serviceRows.append(view)
         }
         if !serviceRows.isEmpty {
@@ -992,7 +992,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func openService(_ sender: NSMenuItem) {
         guard let url = sender.representedObject as? URL else { return }
-        NSWorkspace.shared.open(url)
+        Self.openPage(url)
+    }
+
+    /// Only web addresses: an imported configuration may hold any URL.
+    private static func openPage(_ url: URL) {
+        if url.isWeb { NSWorkspace.shared.open(url) }
     }
 
     @objc private func activateHighlighted() {

@@ -29,7 +29,7 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !s.contains("://") { s = "https://" + s }
         while s.hasSuffix("/") { s.removeLast() }
-        guard let url = URL(string: s), ["http", "https"].contains(url.scheme?.lowercased()), url.host?.isEmpty == false else { return nil }
+        guard let url = URL(string: s), url.isWeb else { return nil }
         return url
     }
 }
@@ -284,4 +284,9 @@ public struct Config: Codable, Equatable, Sendable {
     static func snapped(_ seconds: Int) -> Int {
         refreshChoices.min { (abs($0 - seconds), -$0) < (abs($1 - seconds), -$1) }!
     }
+}
+
+public extension URL {
+    /// http(s) with a host: safe to hand to the browser.
+    var isWeb: Bool { ["http", "https"].contains(scheme?.lowercased()) && host?.isEmpty == false }
 }
