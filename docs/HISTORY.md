@@ -207,3 +207,19 @@ In v0.4.0 a click on a group did nothing on macOS 27: there the mouse-up after a
 Azure and Azure DevOps join `Core/CloudFeeds.swift`. The Azure RSS feed is empty between events, so its rules come from 367 web.archive.org snapshots (2014-06 to 2026-11), 18 of them with an entry. There is no severity field, hence never red. Since 2022 outages list services and regions as `category`; the CrowdStrike guidance (July 2024) and the Middle East latency notice (September 2025) list none. The CrowdStrike notices were seen over 6 days and would have kept Azure yellow, so an entry without categories is shown in the tooltip only. The cost: a real problem published that way doesn't colour the service. The `/status/history/` page holds only post-incident reviews, in prose, so there is no strip.
 
 Azure DevOps: Microsoft documents four health values (healthy, degraded, unhealthy, advisory) but doesn't define them one by one. `advisory` is maintenance because the live page gave it with "Service maintenance is in effect"; no archived copy of the JSON (7) shows a real outage.
+
+## 2026-12-31-problems-first
+
+The menu lists services with problems first: 8.5 rows show without scrolling, so an outage further down had to be looked for. The order is worked out when the menu opens and stays until it closes; otherwise a poll could move a row from under the pointer just before a click.
+
+## 2026-12-31-network-status
+
+The ring can hold a network dot, so a separate ping item (Stats) is not needed in the menu bar. It runs `/sbin/ping`, which needs no privileges and no new code for ICMP; the app isn't sandboxed. The dot is always solid: a hollow red one was blurred at menu bar size. The ring is 18 pt (was 16) with or without the dot, so the switch doesn't change its size. A red dot alone doesn't mean "offline", since some networks block ping: the "No internet connection" row also needs every service to be unreachable.
+
+## 2026-12-31-notify-when-resolved
+
+The only notification in the app, asked for by hand during an outage. Notifying on every outage and hiding a known problem were both rejected: the first distracts, the second is easy to forget.
+
+## 2026-12-31-incident-age
+
+The third line ends with how long the incident has lasted; the line is now cut in the middle, so the time stays visible. Azure DevOps gives no start time.

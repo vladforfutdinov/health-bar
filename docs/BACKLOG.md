@@ -28,6 +28,13 @@ Possible support, via `/api/status`:
 - platform detection: `/api/v2/status.json` 403 and `/api/status` answering with `products`;
 - no 30-day strip or uptime percentage: no per-component history endpoint; `/feed.xml` gives incidents only.
 
+## Planned
+
+Test for a new feature: it answers "is it them or me?" faster and is invisible on a quiet day.
+
+- Agreed: per-component watch, in a service's edit sheet; services suggested on first launch from the installed apps, checked on the Mac only and with consent.
+- Rejected: hiding a known problem until it changes (easy to forget), notifications on every outage by default, webhooks, charts, an incident feed.
+
 ## Gaps against Downbar
 
 [Downbar](https://github.com/Ntarasiuk/downbar) is the closest app (free, MIT, Swift menu bar, 110+ status pages; direct DMG, Homebrew cask and App Store). What it has and HealthBar does not, in the order users will ask:

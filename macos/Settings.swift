@@ -178,6 +178,14 @@ struct SettingsView: View {
                     if let message = model.message {
                         Text(message).foregroundStyle(.red)
                     }
+                    // One row, so that no separator parts the field from the switch it belongs to.
+                    VStack(alignment: .leading, spacing: 8) {
+                        Toggle("Show network status in the icon", isOn: $model.config.showsNetwork)
+                        // Disabled, not hidden: the form is laid out from the bottom, so a new line would move the switch.
+                        PingHostsField(hosts: $model.config.pingHosts)
+                            .padding(.leading, 16)
+                            .disabled(!model.config.showsNetwork)
+                    }
                 }
 
                 #if SPARKLE
@@ -324,7 +332,7 @@ struct SettingsView: View {
         }
     }
 
-    private static let servicesHelp = "Any Statuspage or incident.io status page, and those of AWS, Azure, Google and Oracle Cloud. Drag rows to reorder; to move a service to another group, use Move to Group in its context menu. The menu follows the order of the checked services."
+    private static let servicesHelp = "Any Statuspage or incident.io status page, and those of AWS, Azure, Google and Oracle Cloud. Drag rows to reorder; to move a service to another group, use Move to Group in its context menu. The menu follows the order of the checked services, with problems on top."
 
     /// Writes the whole config (services, groups, interval) as JSON.
     private func exportConfig() {
@@ -833,4 +841,41 @@ func editingMainMenu() -> NSMenu {
         main.addItem(item)
     }
     return main
+}
+
+/// Saves the addresses shortly after the last keystroke, once they are valid.
+private struct PingHostsField: View {
+    @Binding var hosts: [String]
+    @State private var text = ""
+    @State private var invalid = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Addresses to ping:")
+                TextField("Addresses to ping", text: $text, prompt: Text(NetworkCheck.defaultHosts.joined(separator: ", ")))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .help("IPv4 addresses or host names, separated by commas.")
+            }
+            Text(invalid ? "Up to \(NetworkCheck.maxHosts) IPv4 addresses or host names, separated by commas." : "Online if any of them replies.")
+                .font(.caption)
+                .foregroundStyle(invalid ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        }
+        .onAppear { text = hosts.joined(separator: ", ") }
+        .onChange(of: hosts) { new in
+            if NetworkCheck.hosts(from: text) != new { text = new.joined(separator: ", ") }
+        }
+        .onSubmit(save)
+        .task(id: text) {
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            if !Task.isCancelled { save() }
+        }
+    }
+
+    private func save() {
+        let typed = NetworkCheck.hosts(from: text)
+        invalid = typed == nil
+        if let typed, typed != hosts { hosts = typed }
+    }
 }

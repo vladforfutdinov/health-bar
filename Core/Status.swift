@@ -34,6 +34,24 @@ public struct Incident: Equatable, Sendable {
     public var stage: String
     /// Open for long without news, or only a notice: listed in the tooltip only, and left out of the service's level.
     public var longRunning = false
+    /// When it began, if the page says so.
+    public var since: Date?
+
+    /// `name — stage · 35 min`.
+    public func line(now: Date = Date()) -> String {
+        "\(name) — \(stage)" + (since.flatMap { age(since: $0, now: now) }.map { " · " + $0 } ?? "")
+    }
+}
+
+/// Whole minutes under an hour, hours under two days, then days; `nil` for a time in the future.
+public func age(since: Date, now: Date = Date()) -> String? {
+    guard since <= now else { return nil }
+    let minutes = Int(now.timeIntervalSince(since) / 60)
+    switch minutes {
+    case ..<60: return "\(max(minutes, 1)) min"
+    case ..<(48 * 60): return "\(minutes / 60) h"
+    default: return "\(minutes / 1440) d"
+    }
 }
 
 /// The page-wide indicator from `/api/v2/status.json`.
@@ -98,6 +116,20 @@ public struct ServiceState: Sendable {
 public func detailsDue(previous: Level?, current: Level, lastFetch: Date?, now: Date) -> Bool {
     guard let previous, let lastFetch, previous == current else { return true }
     return now.timeIntervalSince(lastFetch) >= 3600
+}
+
+/// Indices of `states` for the menu: problems first, worst first, failed reads after them; the rest, loading ones
+/// included, keep their order.
+public func problemsFirst(_ states: [ServiceState]) -> [Int] {
+    func rank(_ state: ServiceState) -> Int {
+        switch state.status {
+        case .success(let page): return page.level.rawValue + (page.level == .ok ? 0 : 1)
+        case .failure: return 1
+        case nil: return 0
+        }
+    }
+    let ranks = states.map(rank)
+    return states.indices.sorted { (-ranks[$0], $0) < (-ranks[$1], $1) }
 }
 
 /// Sectors of the bar icon, clockwise from 12 o'clock, independent of the services' order: as many as services, at

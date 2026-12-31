@@ -57,6 +57,9 @@ public struct Config: Codable, Equatable, Sendable {
     public var groups: [ServiceGroup]
     /// Catalog pages the user deleted, so `addingMissing` doesn't bring them back.
     public var removed: [URL]
+    /// Show in the icon whether `pingHosts` reply.
+    public var showsNetwork = false
+    public var pingHosts = NetworkCheck.defaultHosts
 
     public init(refreshSeconds: Int = 60, ungrouped: [ServiceConfig] = [], groups: [ServiceGroup], removed: [URL] = []) {
         self.refreshSeconds = refreshSeconds
@@ -71,6 +74,9 @@ public struct Config: Codable, Equatable, Sendable {
         ungrouped = try c.decodeIfPresent([ServiceConfig].self, forKey: .ungrouped) ?? []
         groups = try c.decode([ServiceGroup].self, forKey: .groups)
         removed = try c.decodeIfPresent([URL].self, forKey: .removed) ?? []
+        showsNetwork = try c.decodeIfPresent(Bool.self, forKey: .showsNetwork) ?? false
+        let hosts = try c.decodeIfPresent([String].self, forKey: .pingHosts) ?? []
+        pingHosts = NetworkCheck.isValid(hosts) ? hosts : NetworkCheck.defaultHosts
     }
 
     /// Enabled services, ungrouped first, then in group order: what the menu shows and polls.

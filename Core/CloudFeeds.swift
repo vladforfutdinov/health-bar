@@ -78,6 +78,7 @@ private struct OracleStatus: Decodable {
 }
 
 private struct GoogleIncident: Decodable {
+    let begin: LossyDate?
     let end: Date?
     let externalDesc: String
     let serviceName: String
@@ -87,7 +88,8 @@ private struct GoogleIncident: Decodable {
     var active: (level: Level, incident: Incident)? {
         guard end == nil else { return nil }
         let stage = statusImpact.replacingOccurrences(of: "_", with: " ").lowercased()
-        return (statusImpact == "SERVICE_OUTAGE" ? .outage : .degraded, Incident(name: "\(serviceName): \(headline)", stage: stage))
+        return (statusImpact == "SERVICE_OUTAGE" ? .outage : .degraded, Incident(
+            name: "\(serviceName): \(headline)", stage: stage, since: begin?.value))
     }
 
     /// First line of the Markdown description, without its bold "Summary", "Title" or "Description" label.
@@ -138,7 +140,8 @@ private struct AWSEvent: Decodable {
         let place = [serviceName, regionName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
         return (status == 3 ? .outage : .degraded, Incident(
             name: summary, stage: place.isEmpty ? "ongoing" : place,
-            longRunning: now.timeIntervalSince(updated) > Self.longRunningAfter))
+            longRunning: now.timeIntervalSince(updated) > Self.longRunningAfter,
+            since: Date(timeIntervalSince1970: TimeInterval(date.value))))
     }
 }
 
@@ -148,6 +151,13 @@ private func decodeAWSEvents(_ data: Data) throws -> [AWSEvent] {
     let json = utf16 ? String(data: data, encoding: .utf16).map { Data($0.utf8) } : nil
     return try decoder().decode([AWSEvent].self, from: json ?? data)
 }
+
+private let rssDate: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss X"
+    return f
+}()
 
 /// RSS with current events only and no severity. Outages list the affected services and regions as categories;
 /// an item without any is a notice that can stay up for days, so it doesn't set the level.
@@ -164,7 +174,8 @@ private func decodeAzureItems(_ data: Data) throws -> [(level: Level, incident: 
         let affected = try text("category")
         let stage = affected.count > 2 ? "\(affected[0]) and \(affected.count - 1) more" : affected.joined(separator: ", ")
         return (.degraded, Incident(
-            name: try text("title").first ?? "Incident", stage: affected.isEmpty ? "notice" : stage, longRunning: affected.isEmpty))
+            name: try text("title").first ?? "Incident", stage: affected.isEmpty ? "notice" : stage, longRunning: affected.isEmpty,
+            since: try text("pubDate").first.flatMap(rssDate.date(from:))))
     }
 }
 

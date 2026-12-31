@@ -29,6 +29,13 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(Level(componentStatus: "under_maintenance"), .maintenance)
     }
 
+    func testProblemsFirst() {
+        let failed = state(.failure(FetchError.http(500))), loading = state(nil)
+        XCTAssertEqual(problemsFirst([page(.ok), failed, page(.maintenance), loading, page(.degraded), page(.outage), page(.degraded), page(.ok)]),
+                       [5, 4, 6, 2, 1, 0, 3, 7])
+        XCTAssertEqual(problemsFirst([]), [])
+    }
+
     func testIconSectors() {
         XCTAssertEqual(iconSectors([.ok, .degraded, nil]), [.degraded, nil, .ok], "up to 10: one per service, worst first")
         XCTAssertEqual(iconSectors([]), [])
@@ -85,6 +92,108 @@ final class StatusTests: XCTestCase {
         let s = try decodeStatuspage(Data(json.utf8)).details(uptime: nil)
         XCTAssertEqual(s.incidents.map(\.name), ["Edge errors", "DB upgrade"])
         XCTAssertEqual(s.incidents[1].stage, "in_progress")
+        XCTAssertNil(s.incidents[0].since)
+    }
+
+    func testIncidentStart() throws {
+        let json = """
+        {"page":{"url":"https://example.com"},"status":{"indicator":"minor","description":""},
+         "incidents":[{"name":"A","status":"x","created_at":"2026-11-10T10:00:00.000Z","started_at":"2026-11-10T09:00:00Z"},
+                      {"name":"B","status":"x","created_at":"2026-11-10T10:00:00.000Z","started_at":null},
+                      {"name":"C","status":"x","created_at":"yesterday","started_at":5}],
+         "scheduled_maintenances":[{"name":"D","status":"in_progress","created_at":"2026-11-01T00:00:00Z","scheduled_for":"2026-11-10T08:00:00Z"}]}
+        """
+        let since = try decodeStatuspage(Data(json.utf8)).details(uptime: nil).incidents.map(\.since)
+        XCTAssertEqual(since, [date("2026-11-10T09:00:00Z"), date("2026-11-10T10:00:00Z"), nil, date("2026-11-10T08:00:00Z")])
+    }
+
+    func testIncidentAge() {
+        let now = date("2026-12-31T12:00:00Z")
+        for (seconds, text) in [(-5, nil), (10, "1 min"), (35 * 60 + 59, "35 min"), (3600, "1 h"), (47 * 3600, "47 h"), (48 * 3600, "2 d")] as [(Double, String?)] {
+            XCTAssertEqual(age(since: now.addingTimeInterval(-seconds), now: now), text, "\(seconds)")
+        }
+        var incident = Incident(name: "Slow", stage: "investigating")
+        XCTAssertEqual(incident.line(now: now), "Slow — investigating")
+        incident.since = date("2026-12-31T11:25:00Z")
+        XCTAssertEqual(incident.line(now: now), "Slow — investigating · 35 min")
+    }
+
+    func testPingHosts() {
+        XCTAssertEqual(NetworkCheck.hosts(from: " 1.1.1.1,8.8.8.8  router.local "), ["1.1.1.1", "8.8.8.8", "router.local"])
+        for bad in ["", " , ", "-f", "1.1.1.1 -s", "a;b", "::1", "1.1.1.256", "10.0.0", "1.1.1.1.1", String(repeating: "a", count: 254), "1.1.1.1\0", "1 2 3 4 5 6"] {
+            XCTAssertNil(NetworkCheck.hosts(from: bad), bad)
+        }
+    }
+
+    func testPingReplies() async {
+        let one = await NetworkCheck.anyReplies(["192.0.2.1", "127.0.0.1"]), none = await NetworkCheck.anyReplies(["192.0.2.1"])
+        XCTAssertTrue(one)
+        XCTAssertFalse(none, "192.0.2.0/24 is reserved for documentation")
+    }
+
+    func testNetworkSettingsInConfig() throws {
+        let old = try JSONDecoder().decode(Config.self, from: Data(#"{"refreshSeconds":60,"groups":[]}"#.utf8))
+        XCTAssertFalse(old.showsNetwork)
+        XCTAssertEqual(old.pingHosts, ["1.1.1.1", "8.8.8.8"])
+        var set = old
+        set.showsNetwork = true
+        set.pingHosts = ["10.0.0.1"]
+        let read = try Config.importing(set.exported())
+        XCTAssertTrue(read.showsNetwork)
+        XCTAssertEqual(read.pingHosts, ["10.0.0.1"])
+        let hostile = try Config.importing(Data(#"{"refreshSeconds":60,"groups":[],"pingHosts":["-f"]}"#.utf8))
+        XCTAssertEqual(hostile.pingHosts, ["1.1.1.1", "8.8.8.8"])
+    }
+
+    private func state(_ status: Result<PageStatus, Error>?) -> ServiceState {
+        var state = ServiceState()
+        state.status = status
+        return state
+    }
+
+    private func page(_ level: Level) -> ServiceState { state(.success(PageStatus(level: level, description: ""))) }
+
+    func testNoInternet() {
+        let offline = state(.failure(URLError(.notConnectedToInternet))), slow = state(.failure(URLError(.timedOut)))
+        XCTAssertTrue(noInternet([offline, offline], online: nil))
+        XCTAssertFalse(noInternet([offline, slow], online: nil), "a timeout alone may be the service's fault")
+        XCTAssertTrue(noInternet([offline, slow], online: false))
+        XCTAssertFalse(noInternet([offline], online: true))
+        XCTAssertFalse(noInternet([slow, page(.ok)], online: false), "ping blocked, services reachable")
+        XCTAssertFalse(noInternet([slow, state(.failure(FetchError.http(500)))], online: false), "a server answered")
+        XCTAssertFalse(noInternet([offline, state(nil)], online: false), "still loading")
+        XCTAssertFalse(noInternet([], online: false))
+    }
+
+    func testRecoveryWatch() {
+        let services = ["a", "b", "c"].map { ServiceConfig(name: $0, url: URL(string: "https://\($0).com")!) }
+        func states(_ a: ServiceState, _ b: ServiceState, _ c: ServiceState) -> [URL: ServiceState] {
+            [services[0].url: a, services[1].url: b, services[2].url: c]
+        }
+        let ok = page(.ok), down = page(.outage), failed = state(.failure(URLError(.timedOut)))
+        var watch = RecoveryWatch()
+        XCTAssertNil(watch.update(services, states(down, page(.degraded), page(.maintenance))))
+        XCTAssertNil(watch.update(services, states(ok, page(.degraded), ok)), "b still down")
+        XCTAssertNil(watch.update(services, states(ok, failed, ok)), "unreadable is not recovered")
+        XCTAssertNil(watch.update(services, [:]), "refresh clears the states")
+        XCTAssertNil(watch.update(services, states(ok, page(.maintenance), down)), "c went down meanwhile")
+        XCTAssertEqual(watch.update(services, states(ok, ok, ok)), ["a", "b", "c"])
+        var early = RecoveryWatch()
+        XCTAssertNil(early.update(services, [:]), "started during a refresh")
+        XCTAssertNil(early.update(services, states(down, ok, ok)))
+        XCTAssertEqual(early.update(services, states(ok, ok, ok)), ["a"])
+        var again = RecoveryWatch()
+        XCTAssertNil(again.update(services, states(down, down, ok)))
+        XCTAssertNil(again.update(services, states(ok, down, ok)))
+        XCTAssertNil(again.update(services, states(down, down, ok)), "a fails again")
+        XCTAssertEqual(again.update(services, states(ok, ok, ok)), ["a", "b"], "named once")
+        let twins = ["a", "b"].map { ServiceConfig(name: "Status", url: URL(string: "https://\($0).com")!) }
+        var same = RecoveryWatch()
+        XCTAssertNil(same.update(twins, states(down, down, ok)))
+        XCTAssertEqual(same.update(twins, states(ok, ok, ok)), ["Status", "Status"])
+        var deleted = RecoveryWatch()
+        XCTAssertNil(deleted.update(services, states(down, ok, ok)))
+        XCTAssertEqual(deleted.update(Array(services.dropFirst()), states(down, ok, ok)), [], "a deleted: nothing to report")
     }
 
     func testShowcaseUptimeTakesWorstComponentPerDay() throws {
@@ -391,7 +500,7 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(quiet.incidents, [])
         let one = try read(page, "[\(ended),\(open)]")
         XCTAssertEqual(one.status.level, .degraded)
-        XCTAssertEqual(one.incidents, [Incident(name: "Gmail: Elevated errors.", stage: "service disruption")])
+        XCTAssertEqual(one.incidents, [Incident(name: "Gmail: Elevated errors.", stage: "service disruption", since: date("2026-12-07T06:00:00Z"))])
         let two = try read(page, "[\(open),\(outage)]")
         XCTAssertEqual(two.status.level, .outage)
         XCTAssertEqual(two.incidents.map(\.name), ["Chat: Down", "Gmail: Elevated errors."], "worst first")
@@ -411,7 +520,7 @@ final class StatusTests: XCTestCase {
         let old = event("Old", status: 3, updated: "2026-11-30T11:59:59Z")
         let stale = try read(page, "[\(old)]", encoding: .utf16)
         XCTAssertEqual(stale.status, PageStatus(level: .ok, description: "No New Incidents"))
-        XCTAssertEqual(stale.incidents, [Incident(name: "Old", stage: "EC2, UAE", longRunning: true)])
+        XCTAssertEqual(stale.incidents, [Incident(name: "Old", stage: "EC2, UAE", longRunning: true, since: date("2026-03-01T12:51:25Z"))])
         let new = try read(page, "[\(old),\(event("New", status: 1, updated: "2026-11-30T12:00:01Z"))]")
         XCTAssertEqual(new.status.level, .degraded)
         XCTAssertEqual(new.incidents.map(\.name), ["New", "Old"], "long-running last")
@@ -430,7 +539,7 @@ final class StatusTests: XCTestCase {
         func rss(_ items: String) -> String { #"<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>Azure Status</title>\#(items)</channel></rss>"# }
         let notice = "<item><title>CrowdStrike Falcon agent guidance</title><description>&lt;p&gt;x&lt;/p&gt;</description></item>"
         let china = "<item><category>Azure Databricks</category><category>China East</category><title>Service Management Issues </title></item>"
-        let frontDoor = "<item><category>Network Infrastructure</category><category>East US</category><category>West US</category><title>Azure Front Door &amp; CDN</title></item>"
+        let frontDoor = "<item><category>Network Infrastructure</category><category>East US</category><category>West US</category><title>Azure Front Door &amp; CDN</title><pubDate>Wed, 29 Oct 2025 16:00:00 Z</pubDate></item>"
         let page = "https://azure.status.microsoft/en-us/status"
         XCTAssertEqual(try read(page, rss("")).status, PageStatus(level: .ok, description: "All Systems Operational"))
         let quiet = try read(page, rss(notice))
@@ -443,6 +552,7 @@ final class StatusTests: XCTestCase {
             "Azure Front Door & CDN — Network Infrastructure and 2 more",
             "CrowdStrike Falcon agent guidance — notice",
         ])
+        XCTAssertEqual(try read(page, rss(frontDoor)).incidents.first?.since, date("2025-10-29T16:00:00Z"))
         let entity = #"<!DOCTYPE rss [<!ENTITY a "expanded">]><rss><channel><item><title>&a;</title></item></channel></rss>"#
         for bad in ["<html><body></body></html>", "{}", "<rss><channel>", "<rss></rss>", entity, "<!-- <rss/> -->" + entity] {
             XCTAssertThrowsError(try read(page, bad), bad) { XCTAssertTrue($0 is DecodingError, bad) }

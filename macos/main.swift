@@ -1,5 +1,7 @@
 import AppKit
+import Network
 import SwiftUI
+import UserNotifications
 #if SPARKLE
 import Sparkle
 #endif
@@ -83,14 +85,19 @@ enum Glyph {
     /// - Parameters:
     ///   - hole: inner radius as a fraction of the outer one; 0 draws a pie, > 0 a donut.
     ///   - mark: a character drawn in the hole, for status without colour.
-    static func pie(_ levels: [Level?], hole: CGFloat = 0, mark: String? = nil, size: CGFloat = 16) -> NSImage {
+    ///   - dot: colour of a solid circle in the hole, under `mark`'s precedence.
+    static func pie(_ levels: [Level?], hole: CGFloat = 0, mark: String? = nil, dot: NSColor? = nil, size: CGFloat = 16) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { r in
             let u = r.width / 16
             let c = NSPoint(x: r.midX, y: r.midY)
             let disc = r.insetBy(dx: 1, dy: 1)
             let outer = disc.width / 2, inner = outer * hole
             func drawMark() {
-                guard let mark else { return }
+                guard let mark else {
+                    dot?.setFill()
+                    if dot != nil { NSBezierPath(ovalIn: NSRect(x: c.x, y: c.y, width: 0, height: 0).insetBy(dx: -2.75 * u, dy: -2.75 * u)).fill() }
+                    return
+                }
                 let text = NSAttributedString(string: mark, attributes: [
                     .font: NSFont.systemFont(ofSize: 7.5 * u, weight: .heavy), .foregroundColor: NSColor.labelColor,
                 ])
@@ -286,7 +293,7 @@ final class RowView: NSView, NSViewToolTipOwner {
         }
         if let note {
             let style = NSMutableParagraphStyle()
-            style.lineBreakMode = .byTruncatingTail
+            style.lineBreakMode = .byTruncatingMiddle
             NSAttributedString(string: note, attributes: [.font: Self.noteFont, .foregroundColor: secondary, .paragraphStyle: style])
                 .draw(in: NSRect(x: stripX, y: y + strip.height + 2, width: rightEdge - stripX, height: bounds.height - y - strip.height))
         }
@@ -438,6 +445,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var titleEdge: CGFloat = 0
     /// Scroll offset of the services list, carried across menu refills.
     private var listScroll: CGFloat = 0
+    /// Indices into `config.services`, fixed while the menu is open so that no row moves from under the pointer.
+    private var rowOrder: [Int] = []
     private weak var serviceList: ServiceListView?
     /// The item Return acts on: by then the menu may already report none highlighted.
     private weak var lastHighlighted: NSMenuItem?
@@ -445,6 +454,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let visibleServices = 8
     private var timer: Timer?
     private var settingsWindow: NSWindow?
+    /// Whether the ping hosts reply; `nil` before the first answer and with the option off.
+    private var online: Bool?
+    private var networkTimer: Timer?
+    /// Bumped per check; an answer counts only for the latest.
+    private var networkCheckID = 0
+    private static let networkSeconds: TimeInterval = 10
+    /// Whether macOS has a network path at all; known without the ping option.
+    private var hasPath = true
+    private let pathMonitor = NWPathMonitor()
+    private var offlineSince: Date?
+    /// "Notify When Resolved" stays while the menu is open, so the rows below don't move during a refresh.
+    private var recoveryOffered = false
+    /// Set while the user waits to be told that the services are back.
+    private var recovery: RecoveryWatch?
     #if SPARKLE
     private var updater: SPUStandardUpdaterController?
     #endif
@@ -462,7 +485,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem.menu = menu
         setIcon([], label: "loading")
         config = Config.load()
+        UNUserNotificationCenter.current().delegate = self
         startTimer()
+        startNetworkChecks()
+        pathMonitor.pathUpdateHandler = { path in
+            let hasPath = path.status == .satisfied
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated { [weak self] in self?.pathChanged(hasPath) }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "path"))
         refresh()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil)
@@ -479,11 +511,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         timer = t
     }
 
+    private func pathChanged(_ hasPath: Bool) {
+        guard hasPath != self.hasPath else { return }
+        self.hasPath = hasPath
+        if config.showsNetwork { checkNetwork() }
+        poll(force: false)
+    }
+
+    private func startNetworkChecks() {
+        networkTimer?.invalidate()
+        networkTimer = nil
+        networkCheckID += 1
+        online = nil
+        guard config.showsNetwork else { return }
+        let t = Timer(timeInterval: Self.networkSeconds, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkNetwork() }
+        }
+        t.tolerance = 2
+        RunLoop.main.add(t, forMode: .common)
+        networkTimer = t
+        checkNetwork()
+    }
+
+    private func checkNetwork() {
+        networkCheckID += 1
+        let id = networkCheckID, hosts = config.pingHosts
+        Task.detached {
+            let replied = await NetworkCheck.anyReplies(hosts)
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated { [weak self] in
+                    guard let self, self.networkCheckID == id, self.online != replied else { return }
+                    let first = self.online == nil
+                    self.online = replied
+                    // The services' own state follows at once instead of at the next poll.
+                    if first { self.render() } else { self.poll(force: false) }
+                }
+            }
+        }
+    }
+
     /// From the Settings window. Services keep their data across a reorder; added ones are read at once.
     private func configChanged(_ new: Config) {
         let old = config
         config = new
         if new.refreshSeconds != old.refreshSeconds { startTimer() }
+        if new.showsNetwork != old.showsNetwork || new.pingHosts != old.pingHosts { startNetworkChecks() }
         let urls = Set(new.services.map(\.url))
         states = states.filter { urls.contains($0.key) }
         inFlight = inFlight.filter { urls.contains($0.key) }
@@ -492,10 +564,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func displayOptionsChanged() { render() }
 
-    /// Launch, wake and the Refresh item drop what is shown and read everything again, details included.
+    /// Launch, wake and the Refresh item drop what is shown and read everything again, details included. The last
+    /// level stays, to be shown when there is no connection.
     @objc private func refresh() {
-        states = [:]
+        states = states.mapValues {
+            var state = ServiceState()
+            state.known = $0.known
+            return state
+        }
         updatedAt = nil
+        if config.showsNetwork { checkNetwork() }
         poll(config.services, force: true)
     }
 
@@ -533,6 +611,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func render() {
+        let current = config.services.map { states[$0.url] ?? ServiceState() }
+        if noInternet(current, online: online ?? (hasPath ? nil : false)) {
+            if offlineSince == nil { offlineSince = Date() }
+        } else if online ?? hasPath || !current.contains(where: { $0.status == nil }) || current.contains(where: { (try? $0.status?.get()) != nil }) {
+            // Not while everything is only being read again: the row would blink on each refresh.
+            offlineSince = nil
+        }
+        if let back = recovery?.update(config.services, states) {
+            recovery = nil
+            notifyResolved(back)
+        }
         let levels = config.services.map { try? states[$0.url]?.status?.get().level }
         setIcon(levels, label: summary(levels))
         if menuOpen { fillMenu() } else { menuStale = true }
@@ -542,6 +631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func summary(_ levels: [Level?]) -> String {
         guard updatedAt != nil else { return "Loading" }
         guard !levels.isEmpty else { return "No services" }
+        if offlineSince != nil { return "No internet connection" }
         // Unreachable services (nil) count as problems too.
         let names = zip(config.services, levels).filter { $0.1 != .ok }.map(\.0.name)
         let total = String(AttributedString(localized: "^[\(levels.count) service](inflect: true)").characters)
@@ -558,8 +648,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .degraded: mark = "~"
             default: mark = nil
             }
+            if online == false { mark = "×" }
         }
-        button.image = Glyph.pie(iconSectors(levels), hole: 0.6, mark: mark)
+        let dot = config.showsNetwork ? Glyph.color(online.map { $0 ? .ok : .outage }) : nil
+        button.image = Glyph.pie(iconSectors(levels), hole: 0.66, mark: mark, dot: dot, size: 18)
+        let label = label + (online == false && offlineSince == nil ? ". No reply to ping" : "")
         // Menu bar managers (Thaw, Ice, Bartender) key items by this label; a changing one reads as a new item.
         button.setAccessibilityLabel("HealthBar")
         button.setAccessibilityValue(label)
@@ -571,13 +664,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func fillMenu() {
         menu.removeAllItems()
         menuStale = false
-        let rows = config.services.map { service in
+        if !menuOpen || rowOrder.count != config.services.count {
+            let order = problemsFirst(config.services.map { states[$0.url] ?? ServiceState() })
+            if order != rowOrder { listScroll = 0 }
+            rowOrder = order
+        }
+        let rows = rowOrder.map { index in
+            let service = config.services[index]
             let state = states[service.url] ?? ServiceState()
             return (head: serviceHead(service, state), uptime: state.details?.uptime, service: service, state: state)
         }
         var right = (rows.map { $0.head.title.size().width }.max() ?? 0) + 20
         if !inFlight.isEmpty { right = max(right, titleEdge) }
+        let offline = offlineSince.map { offlineTitle(since: $0) }
+        if let offline { right = max(right, ceil(offline.size().width)) }
         titleEdge = right
+        if let offline {
+            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+            item.attributedTitle = NSAttributedString(
+                string: offline.string.replacingOccurrences(of: "\u{FFFC}  ", with: "").replacingOccurrences(of: "\n\t", with: ", "), attributes: [.font: NSFont.systemFont(ofSize: 0.1)])
+            item.view = RowView(title: { _ in offline }, days: nil, rightEdge: RowView.textX + right, width: right + 2 * RowView.textX)
+            item.isEnabled = false
+            menu.addItem(item)
+            menu.addItem(.separator())
+        }
         var serviceRows: [RowView] = []
         for row in rows {
             // Both versions built once per refill, not on every draw (rows redraw on each scroll step).
@@ -596,7 +706,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 lead: 12 + NSAttributedString(string: "  ", attributes: [.font: NSFont.menuFont(ofSize: 0)]).size().width,
                 dayTip: row.uptime.map { uptime in { Self.dayTip(uptime.days[$0]) } }, tip: tip,
                 rightEdge: RowView.textX + right, width: right + 2 * RowView.textX,
-                note: Self.note(row.state), label: Self.spoken(row.service, row.state),
+                note: offline == nil ? Self.note(row.state) : nil, label: Self.spoken(row.service, row.state, offline: offline != nil),
                 // Read, but the page publishes no per-day history (uptime display off, or the feed refused).
                 stripText: row.state.details != nil && row.uptime == nil ? "No uptime history" : nil)
             let url = row.head.url
@@ -619,7 +729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for (index, row) in rows.enumerated() {
                 let proxy = action("", #selector(openService(_:)))
                 // VoiceOver reads the title; a tiny font keeps it from widening the menu.
-                proxy.attributedTitle = NSAttributedString(string: Self.spoken(row.service, row.state), attributes: [.font: NSFont.systemFont(ofSize: 0.1)])
+                proxy.attributedTitle = NSAttributedString(string: Self.spoken(row.service, row.state, offline: offline != nil), attributes: [.font: NSFont.systemFont(ofSize: 0.1)])
                 proxy.tag = index
                 proxy.representedObject = row.head.url
                 // Not 0: a zero-height view is laid out a point high but measured as nothing, so the menu scrolled.
@@ -637,6 +747,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         enter.allowsKeyEquivalentWhenHidden = true
         menu.addItem(enter)
 
+        recoveryOffered = recovery != nil || (menuOpen && recoveryOffered)
+            || config.services.contains { states[$0.url].map(RecoveryWatch.isDown) == true }
+        if recoveryOffered {
+            // Stays open so that the check mark is seen.
+            let title = (recovery == nil ? "" : "✓ ") + "Notify When Resolved"
+            let item = action(title, #selector(toggleRecovery))
+            // The menu counts a normal-size title toward its width.
+            item.attributedTitle = NSAttributedString(string: title, attributes: [.font: NSFont.systemFont(ofSize: 0.1)])
+            menu.addItem(row(item, rightEdge: right, closesMenu: false))
+        }
         let updated = updatedAt.map { "Updated \(DateFormatter.localizedString(from: $0, dateStyle: .none, timeStyle: .short))" }
         menu.addItem(disabled(updated ?? "Updating…"))
         // Stays open so the services can be watched refilling.
@@ -657,22 +777,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .failure(let error): return error.localizedDescription
         case .success:
             guard let incidents = state.details?.incidents.filter({ !$0.longRunning }), let first = incidents.first else { return nil }
-            return "\(first.name) — \(first.stage)" + (incidents.count > 1 ? "  +\(incidents.count - 1) more" : "")
+            return first.line() + (incidents.count > 1 ? "  +\(incidents.count - 1) more" : "")
         case nil: return nil
         }
     }
 
     /// What VoiceOver reads for a service row.
-    private static func spoken(_ service: ServiceConfig, _ state: ServiceState) -> String {
+    private static func spoken(_ service: ServiceConfig, _ state: ServiceState, offline: Bool) -> String {
         var parts = [service.name]
         switch state.status {
         case nil: parts.append("updating")
-        case .failure: parts.append("unreachable")
+        case .failure: parts.append(offline ? lastKnown(state.known) : "unreachable")
         case .success(let page): parts.append(page.description)
         }
         if let uptime = state.details?.uptime { parts.append("\(RowView.percentText(uptime.percent)) uptime over \(uptime.days.count) days") }
-        if let note = note(state) { parts.append(note) }
+        if !offline, let note = note(state) { parts.append(note) }
         return parts.joined(separator: ", ")
+    }
+
+    /// What stands for a service's status without internet.
+    private static func lastKnown(_ level: Level?) -> String {
+        switch level {
+        case nil: return "unreachable"
+        case .ok: return "last known: OK"
+        case .maintenance: return "last known: maintenance"
+        case .degraded: return "last known: degraded"
+        case .outage: return "last known: outage"
+        }
     }
 
     private static func whitened(_ title: NSAttributedString) -> NSAttributedString {
@@ -687,13 +818,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch state.status {
         case nil:
             return (titled("\(service.name) — updating…", Glyph.dashed(Glyph.color(nil))), nil, url)
+        case .failure where offlineSince != nil:
+            return (titled("\(service.name) — \(Self.lastKnown(state.known))", Glyph.dashed(Glyph.color(nil)), color: .secondaryLabelColor), nil, url)
         case .failure(let error):
             return (titled("\(service.name) — unreachable", Glyph.dashed(Glyph.color(nil)), color: .secondaryLabelColor), error.localizedDescription, url)
         case .success(let page):
             let incidents = state.details?.incidents ?? []
-            let tip = incidents.isEmpty ? nil : incidents.map { "\($0.name) — \($0.stage)" }.joined(separator: "\n")
+            let tip = incidents.isEmpty ? nil : incidents.map { $0.line() }.joined(separator: "\n")
             return (titled("\(service.name) — \(page.description)", Glyph(page.level)), tip, url)
         }
+    }
+
+    /// Two lines: the outage, and below the name's left edge what was tried and for how long.
+    private func offlineTitle(since: Date) -> NSAttributedString {
+        let title = NSMutableAttributedString(attributedString: titled("No internet connection", Glyph(.outage)))
+        let below = NSMutableParagraphStyle()
+        let indent = 12 + NSAttributedString(string: "  ", attributes: [.font: NSFont.menuFont(ofSize: 0)]).size().width
+        below.tabStops = [NSTextTab(textAlignment: .left, location: indent)]
+        let tried = online == false ? [config.pingHosts.joined(separator: ", ") + " — no reply"] : []
+        title.append(NSAttributedString(string: "\n\t" + (tried + [age(since: since) ?? "1 min"]).joined(separator: " · "), attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor,
+        ]))
+        title.addAttribute(.paragraphStyle, value: below, range: NSRange(location: 0, length: title.length))
+        return title
     }
 
     /// Draws `item` as a `RowView` with `⌘<key>` right-aligned at `rightEdge`; the key itself is handled by a hidden
@@ -814,6 +961,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ((menu.highlightedItem ?? lastHighlighted) as? ViewMenuItem)?.perform()
     }
 
+    /// Asks for the permission on first use only: nothing else in the app notifies.
+    @objc private func toggleRecovery() {
+        guard recovery == nil else {
+            recovery = nil
+            render()
+            return
+        }
+        recovery = RecoveryWatch()
+        render()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
+            guard !granted else { return }
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated { [weak self] in self?.notificationsDenied() }
+            }
+        }
+    }
+
+    private func notificationsDenied() {
+        recovery = nil
+        render()
+        menu.cancelTracking()
+        // After the menu has closed: an alert can't run while it is tracking.
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = "Notifications are off for HealthBar"
+            alert.informativeText = "Turn them on in System Settings → Notifications, then choose Notify When Resolved again."
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+
+    private func notifyResolved(_ names: [String]) {
+        guard !names.isEmpty else { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Resolved"
+        content.body = names.joined(separator: ", ")
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
     /// Not `NSApplication.terminate(_:)` directly: macOS 26 gives items with that action a stock icon, which indents the row.
     @objc private func quit() { NSApp.terminate(nil) }
 
@@ -842,7 +1029,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Settings window content size: the width, and the least height (also the SwiftUI frame's).
-    static let settingsSize = NSSize(width: 480, height: 570)
+    static let settingsSize = NSSize(width: 480, height: 630)
 
     @objc private func openSettings() {
         if settingsWindow == nil {
@@ -883,6 +1070,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    /// Without this a notification is dropped while the Settings window is in front.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
+    }
+}
+
 extension AppDelegate: NSMenuDelegate {
     /// Called before the menu opens: it is rebuilt here only if something changed while it was closed.
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -902,6 +1097,7 @@ extension AppDelegate: NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         menuOpen = false
+        menuStale = true
         lastHighlighted = nil
         serviceList?.clearHighlight()
     }

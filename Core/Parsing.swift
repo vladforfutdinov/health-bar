@@ -8,6 +8,9 @@ struct StatuspageSummary: Decodable {
     struct Event: Decodable {
         let name: String
         let status: String
+        let startedAt: LossyDate?
+        let createdAt: LossyDate?
+        let scheduledFor: LossyDate?
     }
 
     let page: Page
@@ -60,6 +63,13 @@ struct IncidentIOPage: Decodable {
         }
         return names
     }
+}
+
+/// `nil` instead of an error for an unreadable date, so an optional detail can't make a page unreadable.
+struct LossyDate: Decodable {
+    let value: Date?
+
+    init(from decoder: Decoder) throws { value = try? decoder.singleValueContainer().decode(Date.self) }
 }
 
 func decoder() -> JSONDecoder {
@@ -116,10 +126,12 @@ extension StatuspageSummary {
     }
 
     func details(uptime: Uptime?) -> ServiceDetails {
-        let active = (incidents ?? []) + (scheduledMaintenances ?? []).filter { $0.status == "in_progress" }
+        let current = (incidents ?? []).map { Incident(name: $0.name, stage: $0.status, since: $0.startedAt?.value ?? $0.createdAt?.value) }
+        let maintenance = (scheduledMaintenances ?? []).filter { $0.status == "in_progress" }
+            .map { Incident(name: $0.name, stage: $0.status, since: $0.scheduledFor?.value) }
         return ServiceDetails(
             pageURL: page.url,
-            incidents: active.map { Incident(name: $0.name, stage: $0.status) },
+            incidents: current + maintenance,
             uptime: uptime
         )
     }
