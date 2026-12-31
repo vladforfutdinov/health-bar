@@ -4,11 +4,14 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
     public var name: String
     public var url: URL
     public var enabled: Bool
+    /// Ids of the page's components to follow; `nil` follows the whole page.
+    public var components: [String]?
 
-    public init(name: String, url: URL, enabled: Bool = true) {
+    public init(name: String, url: URL, enabled: Bool = true, components: [String]? = nil) {
         self.name = name
         self.url = url
         self.enabled = enabled
+        self.components = components?.isEmpty == true ? nil : components
     }
 
     public init(from decoder: Decoder) throws {
@@ -16,6 +19,8 @@ public struct ServiceConfig: Codable, Equatable, Sendable {
         name = try c.decode(String.self, forKey: .name)
         url = try c.decode(URL.self, forKey: .url)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        let ids = try c.decodeIfPresent([String].self, forKey: .components) ?? []
+        components = ids.isEmpty ? nil : ids
     }
 
     /// A status page base URL from what a user typed: adds `https://` when no scheme is given and drops trailing

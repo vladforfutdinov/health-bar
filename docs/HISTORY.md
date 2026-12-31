@@ -223,3 +223,9 @@ The only notification in the app, asked for by hand during an outage. Notifying 
 ## 2026-12-31-incident-age
 
 The third line ends with how long the incident has lasted; the line is now cut in the middle, so the time stays visible. Azure DevOps gives no start time.
+
+## 2026-12-31-watch-components
+
+A service can watch chosen components of its page. 115 of the 125 catalog pages list components, from a few to 688 (median 22), hence the filter and the list being out of sight until asked for. The row and the Settings list say "3 of 11", because a green service that ignores part of its page is easy to trust too much. When a chosen component is gone from the page the whole page counts: a needless alarm beats a missed outage. An incident that names no component counts only while a watched one has a problem. incident.io gives its components the same ids in `summary.json` and `component_impacts` (OpenAI, Tailscale, Resend), so the strip can be narrowed there too.
+
+The Settings list shows the number of components for unchecked services too, so that it is plain which ones have a choice; a page is read for it only when its row comes on screen. Snowflake lists 688 components (54 regions with 13 products), hence Select All for what the filter finds, and a service sheet that can be resized. SwiftUI makes sheets of a fixed size, resets the window's size limits on each layout and sizes the sheet anew when an error appears, so `ResizableWindow` sets the limits during a drag and restores the user's size after other resizes.

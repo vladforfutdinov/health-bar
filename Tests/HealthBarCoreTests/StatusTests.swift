@@ -107,6 +107,122 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(since, [date("2026-11-10T09:00:00Z"), date("2026-11-10T10:00:00Z"), nil, date("2026-11-10T08:00:00Z")])
     }
 
+    private let page3 = """
+        {"page":{"url":"https://example.com"},"status":{"indicator":"major","description":"Partial System Outage"},
+         "components":[{"id":"g","name":"Cloud","group":true,"status":"major_outage"},
+           {"id":"a","name":"Actions","group_id":"g","status":"operational"},
+           {"id":"c","name":"Copilot","group_id":"g","status":"major_outage"},
+           {"id":"p","name":"Pages","status":"degraded_performance"},
+           {"id":"q","name":"Queue","status":"partial_outage"},
+           {"id":"v","name":"Visit www.example.com for more information","status":"operational"},
+           {"id":"x","name":"Odd","status":7}],
+         "incidents":[{"name":"Copilot is down","status":"identified","components":[{"id":"g"},{"id":"c"}]},
+                      {"name":"Unspecified","status":"investigating"}]}
+        """
+
+    func testFollowedComponents() throws {
+        let page = try decodeStatuspage(Data(page3.utf8))
+        XCTAssertEqual(page.pageComponents().map(\.name), ["Cloud · Actions", "Cloud · Copilot", "Pages", "Queue"])
+        let calm = try XCTUnwrap(page.watched(["a"]))
+        XCTAssertEqual(calm.status, PageStatus(level: .ok, description: "Operational"))
+        XCTAssertEqual(calm.watching, Watching(names: ["Cloud · Actions"],
+                                               elsewhere: ["Cloud · Copilot — major outage", "Pages — degraded performance", "Queue — partial outage"]))
+        XCTAssertEqual(page.details(uptime: nil, watched: calm, ids: ["a"]).incidents.map(\.watched), [false, false])
+        let down = try XCTUnwrap(page.watched(["a", "c"]))
+        XCTAssertEqual(down.status, PageStatus(level: .outage, description: "Major Outage"))
+        XCTAssertEqual(page.details(uptime: nil, watched: down, ids: ["a", "c"]).incidents.map(\.watched), [true, true])
+        XCTAssertEqual(page.watched(["p", "q"])?.status.description, "Partial Outage")
+        XCTAssertEqual(down.watching.elsewhere, ["Pages — degraded performance", "Queue — partial outage"], "watched ones are not elsewhere")
+        XCTAssertEqual(page.watched(["a"], names: ["a": "CI · Actions"])?.watching.names, ["CI · Actions"])
+        XCTAssertNil(page.watched(["a", "gone"]), "one is gone: the whole page counts")
+        XCTAssertNil(page.watched(["x"]), "no readable status")
+        XCTAssertEqual(page.details(uptime: nil).incidents.map(\.watched), [true, true], "whole page")
+        XCTAssertEqual(page.details(uptime: nil).componentTotal, 4)
+        XCTAssertEqual(page.details(uptime: nil, watched: calm, ids: ["a"]).componentTotal, 4)
+    }
+
+    func testIncidentsOfFollowedComponents() throws {
+        let json = """
+        {"page":{"url":"https://example.com"},"status":{"indicator":"major","description":""},
+         "components":[{"id":"g","name":"Cloud","group":true},{"id":"a","name":"A","group_id":"g","status":"operational"},
+                       {"id":"c","name":"C","group_id":"g","status":"major_outage"}],
+         "incidents":[{"name":"Group only","status":"x","components":[{"id":"g"}]}],
+         "scheduled_maintenances":[{"name":"M","status":"in_progress","components":[{"id":"c"}]}]}
+        """
+        let page = try decodeStatuspage(Data(json.utf8))
+        let flags = { (ids: Set<String>) in page.details(uptime: nil, watched: page.watched(ids), ids: ids).incidents.map(\.watched) }
+        XCTAssertEqual(flags(["a"]), [false, false])
+        XCTAssertEqual(flags(["c"]), [true, true])
+    }
+
+    /// Answers by path; counts the requests.
+    private final class Stub: URLProtocol {
+        static var bodies: [String: String] = [:]
+        static var asked: [String] = []
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            let url = request.url!, body = Self.bodies[url.path]
+            Self.asked.append(url.path + (url.query.map { "?" + $0 } ?? ""))
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: Data((body ?? "").utf8))
+            client?.urlProtocolDidFinishLoading(self)
+        }
+    }
+
+    func testPollingFollowedComponents() async throws {
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [Stub.self]
+        let fetcher = StatusFetcher(session: URLSession(configuration: setup))
+        Stub.bodies = ["/api/v2/summary.json": page3, "/uptime_showcase": #"{"values":[{"component":"a","thirty":99.5}],"timelines":{"a":{"days":[{"date":"2026-12-01","outages":{}}]}}}"#]
+        let now = date("2026-12-31T12:00:00Z"), url = URL(string: "https://example.com")!
+        var state = await fetcher.poll(ServiceConfig(name: "E", url: url, components: ["a"]), ServiceState(), force: false, now: now)
+        XCTAssertEqual(try state.status?.get().level, .ok)
+        XCTAssertEqual(state.details?.uptime?.percent, 99.5)
+        XCTAssertTrue(Stub.asked.contains("/uptime_showcase?components=a"), "the strip is of the followed components")
+        Stub.asked = []
+        state = await fetcher.poll(ServiceConfig(name: "E", url: url, components: ["a"]), state, force: false, now: now.addingTimeInterval(60))
+        XCTAssertEqual(Stub.asked, ["/api/v2/summary.json"], "one request between strips")
+        XCTAssertEqual(state.details?.uptime?.percent, 99.5, "the strip is kept")
+        state = await fetcher.poll(ServiceConfig(name: "E", url: url, components: ["gone"]), state, force: false, now: now.addingTimeInterval(120))
+        XCTAssertEqual(try state.status?.get().level, .outage, "whole page")
+        XCTAssertNil(state.details?.watching)
+        Stub.asked = []
+        state.known = .ok
+        state = await fetcher.poll(ServiceConfig(name: "E", url: url, components: ["a"]), state, force: false, now: now.addingTimeInterval(180))
+        XCTAssertTrue(Stub.asked.contains("/uptime_showcase?components=a"), "back to the selection: its own strip")
+    }
+
+    func testFollowedComponentsOnIncidentIO() async throws {
+        let setup = URLSessionConfiguration.ephemeral
+        setup.protocolClasses = [Stub.self]
+        let fetcher = StatusFetcher(session: URLSession(configuration: setup)), url = URL(string: "https://io.example.com")!
+        Stub.bodies = [
+            "/api/v2/summary.json": #"{"page":{"url":"https://io.example.com"},"status":{"indicator":"none","description":""},"components":[{"id":"a","name":"eu","status":"operational"},{"id":"b","name":"eu","status":"operational"}]}"#,
+            "/proxy/io.example.com": #"{"summary":{"structure":{"items":[{"group":{"name":"Auth","components":[{"component_id":"a","name":"eu"}]}},{"group":{"name":"Storage","components":[{"component_id":"b","name":"eu"}]}}]}}}"#,
+            "/proxy/io.example.com/component_impacts": #"{"component_impacts":[{"component_id":"b","start_at":"2026-12-30T00:00:00Z","end_at":"2026-12-31T00:00:00Z","status":"full_outage"}]}"#,
+        ]
+        let total = try await fetcher.componentTotal(url), cloud = try await fetcher.componentTotal(URL(string: "https://status.dev.azure.com")!)
+        XCTAssertEqual([total, cloud], [2, 0])
+        let offered = try await fetcher.components(url)
+        XCTAssertEqual(offered.map(\.name), ["Auth · eu", "Storage · eu"], "the summary alone gives two of the same")
+        let now = date("2026-12-31T12:00:00Z")
+        let a = await fetcher.poll(ServiceConfig(name: "E", url: url, components: ["a"]), ServiceState(), force: false, now: now)
+        XCTAssertEqual(a.details?.uptime?.percent, 100, "b's outage is not a's")
+        XCTAssertEqual(a.details?.watching?.names, ["Auth · eu"])
+        let b = await fetcher.poll(ServiceConfig(name: "E", url: url, components: ["b"]), ServiceState(), force: false, now: now)
+        XCTAssertLessThan(try XCTUnwrap(b.details?.uptime?.percent), 100)
+    }
+
+    func testFollowedComponentsInConfig() throws {
+        let read = { (s: String) in try JSONDecoder().decode(ServiceConfig.self, from: Data(s.utf8)).components }
+        XCTAssertNil(try read(#"{"name":"A","url":"https://a.com"}"#))
+        XCTAssertNil(try read(#"{"name":"A","url":"https://a.com","components":[]}"#))
+        let config = Config(ungrouped: [ServiceConfig(name: "A", url: URL(string: "https://a.com")!, components: ["x"])], groups: [])
+        XCTAssertEqual(try Config.importing(config.exported()).ungrouped.first?.components, ["x"])
+    }
+
     func testIncidentAge() {
         let now = date("2026-12-31T12:00:00Z")
         for (seconds, text) in [(-5, nil), (10, "1 min"), (35 * 60 + 59, "35 min"), (3600, "1 h"), (47 * 3600, "47 h"), (48 * 3600, "2 d")] as [(Double, String?)] {
@@ -191,6 +307,11 @@ final class StatusTests: XCTestCase {
         var same = RecoveryWatch()
         XCTAssertNil(same.update(twins, states(down, down, ok)))
         XCTAssertEqual(same.update(twins, states(ok, ok, ok)), ["Status", "Status"])
+        var narrowed = RecoveryWatch()
+        XCTAssertNil(narrowed.update(services, states(down, ok, ok)))
+        narrowed.forget(services[0].url)
+        XCTAssertNil(narrowed.update(services, states(failed, ok, ok)), "not read since")
+        XCTAssertEqual(narrowed.update(services, states(ok, ok, ok)), [], "another choice of components is not a recovery")
         var deleted = RecoveryWatch()
         XCTAssertNil(deleted.update(services, states(down, ok, ok)))
         XCTAssertEqual(deleted.update(Array(services.dropFirst()), states(down, ok, ok)), [], "a deleted: nothing to report")

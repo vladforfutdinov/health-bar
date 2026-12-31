@@ -78,7 +78,7 @@ private struct OracleStatus: Decodable {
 }
 
 private struct GoogleIncident: Decodable {
-    let begin: LossyDate?
+    let begin: Lossy<Date>?
     let end: Date?
     let externalDesc: String
     let serviceName: String

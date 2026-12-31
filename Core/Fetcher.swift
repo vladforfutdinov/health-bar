@@ -21,6 +21,8 @@ public actor StatusFetcher {
 
     private let session: URLSession
     private var platforms: [URL: Platform] = [:]
+    /// Component names from incident.io pages, by page: with their groups, which the summary lacks.
+    private var names: [URL: [String: String]] = [:]
 
     /// Caps a whole response at 30 s (the per-request timeout only counts idle time, so a page trickling bytes could
     /// hold a poll indefinitely), and within that waits for the network: right after wake Wi-Fi takes a few seconds.
@@ -49,6 +51,7 @@ public actor StatusFetcher {
             }
             return s
         }
+        if let ids = service.components.map(Set.init) { return await poll(service.url, watching: ids, s, force: force, now: now) }
         s.status = await Result { try await status(service.url) }
         guard case .success(let page) = s.status else { return s }
         let due = force || detailsDue(previous: s.known, current: page.level, lastFetch: s.detailsAt, now: now)
@@ -59,6 +62,50 @@ public actor StatusFetcher {
         }
         return s
     }
+
+    /// `status.json` has no components, so this reads the summary every time and only the strip on the slow schedule.
+    /// With one of `ids` gone from the page the whole page counts: a needless alarm beats a missed outage.
+    private func poll(_ base: URL, watching ids: Set<String>, _ state: ServiceState, force: Bool, now: Date) async -> ServiceState {
+        var s = state
+        let summary: StatuspageSummary
+        do { summary = try await summaryJSON(base) } catch {
+            s.status = .failure(error)
+            return s
+        }
+        let watched = summary.watched(ids)
+        let page = watched?.status ?? summary.pageStatus
+        let sameScope = (s.details?.watching == nil) == (watched == nil)
+        let due = force || !sameScope || detailsDue(previous: s.known, current: page.level, lastFetch: s.detailsAt, now: now)
+        var strip = s.details?.uptime
+        if due {
+            strip = try? await uptime(base, summary: summary, only: watched == nil ? nil : ids, now: now)
+            s.detailsAt = now
+        }
+        s.status = .success(page)
+        s.known = page.level
+        s.details = summary.details(uptime: strip, watched: summary.watched(ids, names: names[base] ?? [:]), ids: ids)
+        return s
+    }
+
+    /// What can be followed on the page `base`; empty when it lists no components.
+    public func components(_ base: URL) async throws -> [PageComponent] {
+        if CloudFeed(page: base) != nil { return [] }
+        let summary = try await summaryJSON(base)
+        if platforms[base] != .statuspage, let host = base.host,
+           let page = try? decodeIncidentIOPage(await get(base.appendingPathComponent("proxy/\(host)"))) {
+            names[base] = page.componentNames
+        }
+        return summary.pageComponents(names: names[base] ?? [:])
+    }
+
+    /// How many components the page `base` lists.
+    public func componentTotal(_ base: URL) async throws -> Int {
+        if CloudFeed(page: base) != nil { return 0 }
+        return try await summaryJSON(base).pageComponents().count
+    }
+
+    /// Whether `base` is a cloud provider's page, which lists no components.
+    public static func isCloudFeed(_ base: URL) -> Bool { CloudFeed(page: base) != nil }
 
     public func status(_ base: URL) async throws -> PageStatus {
         try await statusJSON(base).pageStatus
@@ -78,17 +125,21 @@ public actor StatusFetcher {
         try feed.decode(await get(feed.url), now: now)
     }
 
+    private func summaryJSON(_ base: URL) async throws -> StatuspageSummary {
+        try decodeStatuspage(await get(base.appendingPathComponent("api/v2/summary.json")))
+    }
+
     private func statusJSON(_ base: URL) async throws -> StatuspageSummary {
         try decodeStatuspage(await get(base.appendingPathComponent("api/v2/status.json")))
     }
 
     /// Incidents from `summary.json` plus the uptime strip; a failed strip leaves `uptime` nil.
     public func details(_ base: URL, now: Date = Date()) async throws -> ServiceDetails {
-        let summary = try decodeStatuspage(await get(base.appendingPathComponent("api/v2/summary.json")))
+        let summary = try await summaryJSON(base)
         return summary.details(uptime: try? await uptime(base, summary: summary, now: now))
     }
 
-    private func uptime(_ base: URL, summary: StatuspageSummary, now: Date) async throws -> Uptime? {
+    private func uptime(_ base: URL, summary: StatuspageSummary, only ids: Set<String>? = nil, now: Date) async throws -> Uptime? {
         if platforms[base] != .statuspage, let host = base.host {
             let start = historyStart(days: Self.historyDays, now: now)
             let iso = ISO8601DateFormatter()
@@ -99,12 +150,15 @@ public actor StatusFetcher {
                 platforms[base] = .incidentIO
                 // Names only label the tooltip; the strip is drawn without them.
                 let page = try? decodeIncidentIOPage(await get(base.appendingPathComponent("proxy/\(host)")))
-                return try decodeImpacts(data).uptime(days: Self.historyDays, now: now, names: page?.componentNames ?? [:])
+                if let page { names[base] = page.componentNames }
+                var impacts = try decodeImpacts(data)
+                if let ids { impacts.componentImpacts.removeAll { !ids.contains($0.componentId) } }
+                return impacts.uptime(days: Self.historyDays, now: now, names: page?.componentNames ?? [:])
             } catch FetchError.http(404) {
                 platforms[base] = .statuspage
             }
         }
-        let componentIDs = summary.componentIDs
+        let componentIDs = summary.componentIDs.filter { ids?.contains($0) ?? true }
         var batches: [UptimeShowcase] = []
         for i in stride(from: 0, to: componentIDs.count, by: Self.showcaseBatch) {
             let ids = componentIDs[i..<min(i + Self.showcaseBatch, componentIDs.count)]

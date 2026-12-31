@@ -34,6 +34,8 @@ public struct Incident: Equatable, Sendable {
     public var stage: String
     /// Open for long without news, or only a notice: listed in the tooltip only, and left out of the service's level.
     public var longRunning = false
+    /// `false` when it touches none of the components the user follows: listed in the tooltip only.
+    public var watched = true
     /// When it began, if the page says so.
     public var since: Date?
 
@@ -99,6 +101,29 @@ public struct ServiceDetails: Equatable, Sendable {
     public var incidents: [Incident]
     /// `nil` when the history endpoint failed; the strip is then left out.
     public var uptime: Uptime?
+    /// Set when the service follows chosen components and all of them are on the page.
+    public var watching: Watching?
+    /// How many components the page lists.
+    public var componentTotal = 0
+}
+
+/// A component of a status page, as offered for choosing.
+public struct PageComponent: Equatable, Sendable, Identifiable {
+    public var id: String
+    /// `Group · Component`, or the bare name outside a group.
+    public var name: String
+
+    public init(id: String, name: String) {
+        self.id = id
+        self.name = name
+    }
+}
+
+/// The followed components of a page.
+public struct Watching: Equatable, Sendable {
+    public var names: [String]
+    /// `name — status` of the other components that have a problem.
+    public var elsewhere: [String]
 }
 
 /// One service as the app last saw it.

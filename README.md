@@ -18,6 +18,7 @@ brew install --cask vladforfutdinov/healthbar/healthbar
 
 - **A row per service**: its status, the current incident, and a 30-day uptime strip; a click opens the status page.
 - **About 120 built-in status pages** in groups, AWS, Azure, Google Cloud and Oracle Cloud among them, plus any Atlassian Statuspage or incident.io page, or your own that serves the same JSON ([docs/STATUS_API.md](docs/STATUS_API.md)).
+- **Only the parts you use**: watch selected components of a page, such as GitHub Actions without Copilot.
 - **Told when it's over**: during an outage, one click asks for a notification once everything is back.
 - **Network status** as a dot in the ring, if you want it: pings the addresses you choose.
 - **Keyboard and VoiceOver** reach every service in the menu; Settings works from the keyboard too.

@@ -32,6 +32,7 @@ Menu → Settings… (⌘,); Escape closes it. The window can be made taller; it
 
 - **Services**: a built-in list of about 120 developer-service status pages in groups (Git, CI; AI; Hosting, cloud; Databases; Packages; Monitoring; Auth, secrets, network; Email, messaging, media; Payments, commerce; Work tools); GitHub, OpenAI, Claude, Vercel and Supabase are checked by default. Check the ones to show. Services can also sit outside any group, at the top.
   - New Service… / the pencil after a service's address: address, name (empty takes the page's own) and group. The address is checked when the field loses focus (a green check means its status feed answers) and again on save. Delete… is in the same sheet, with a confirmation.
+  - Watch, in the same sheet: the whole page, or selected components of it (say, only Actions on GitHub). Select All takes everything the filter finds, such as one region of a page with hundreds of components; the sheet can be made larger while the list is open. The worst of the selected ones sets the service's status, and the strip and the uptime count only them. The menu row and the list in Settings then read "GitHub 3 of 11", and problems of the other components are in its tooltip only. For a whole page the list in Settings says "all 11"; for an unchecked service this is read once per launch, when its row is first seen, and remembered. Components added to the page later are not selected. If a selected one disappears from the page, the whole page counts until you choose again. Pages that list no components, the cloud providers' among them, have no such choice.
   - New Group… / the pencil on a group: its name, and Delete…, which offers Delete Group Only (its services move out of the group) or Delete Group and Services.
   - Drag rows to reorder within a group, and groups among themselves. The context menu has Move Up, Move Down, Move to Group, Edit… and Delete…. Expand All / Collapse All folds the groups. The menu follows the order of the checked services, with problems moved to the top.
   - Click a group to fold or unfold it; double-click a service or a group to edit it.
@@ -52,6 +53,7 @@ Any Atlassian Statuspage or incident.io status page works, and so do the AWS, Az
 |---|---|---|---|
 | Status | `<url>/api/v2/status.json` | same | every *Check status every* (1 minute by default) |
 | Incidents | `<url>/api/v2/summary.json` | same | with the strip |
+| Selected components: status and incidents | `<url>/api/v2/summary.json` | same | every *Check status every*, instead of `status.json` |
 | Strip | `<url>/uptime_showcase?components=<ids>` (ids and names from the summary) | `<url>/proxy/<host>/component_impacts`, names from `<url>/proxy/<host>` | at launch, then hourly, and at once when the status changes |
 
 Cloud providers with a format of their own are recognised by address and read in one request at the *Check status every* interval, without a strip:

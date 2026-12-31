@@ -32,7 +32,7 @@ Possible support, via `/api/status`:
 
 Test for a new feature: it answers "is it them or me?" faster and is invisible on a quiet day.
 
-- Agreed: per-component watch, in a service's edit sheet; services suggested on first launch from the installed apps, checked on the Mac only and with consent.
+- Agreed: services suggested on first launch from the installed apps, checked on the Mac only and with consent.
 - Rejected: hiding a known problem until it changes (easy to forget), notifications on every outage by default, webhooks, charts, an incident feed.
 
 ## Gaps against Downbar
@@ -41,7 +41,6 @@ Test for a new feature: it answers "is it them or me?" faster and is invisible o
 
 - Notifications on going down and on recovery, with de-flapping so a single unreachable poll doesn't fire.
 - Webhooks (Slack, Discord, any URL) on status change.
-- Per-component watch: on a Statuspage page follow only chosen components, ignore the rest.
 - More sources: Instatus (`summary.json`, Statuspage-like), plain HTTPS reachability of any site, a first-party feed for Apple.
 
 HealthBar's own edges to keep: uptime history from the page itself (30-day strip, worst component per day), the ring icon with a sector per service, incident.io, macOS 13 and Intel, keyboard and VoiceOver.

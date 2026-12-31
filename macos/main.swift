@@ -454,6 +454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let visibleServices = 8
     private var timer: Timer?
     private var settingsWindow: NSWindow?
+    private weak var settingsModel: SettingsModel?
     /// Whether the ping hosts reply; `nil` before the first answer and with the option off.
     private var online: Bool?
     private var networkTimer: Timer?
@@ -557,8 +558,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if new.refreshSeconds != old.refreshSeconds { startTimer() }
         if new.showsNetwork != old.showsNetwork || new.pingHosts != old.pingHosts { startNetworkChecks() }
         let urls = Set(new.services.map(\.url))
-        states = states.filter { urls.contains($0.key) }
-        inFlight = inFlight.filter { urls.contains($0.key) }
+        // Another choice of components is another status: read it anew.
+        let rechosen = Set(new.services.filter { s in old.services.contains { $0.url == s.url && $0.components != s.components } }.map(\.url))
+        states = states.filter { urls.contains($0.key) && !rechosen.contains($0.key) }
+        inFlight = inFlight.filter { urls.contains($0.key) && !rechosen.contains($0.key) }
+        rechosen.forEach { recovery?.forget($0) }
         poll(new.services.filter { states[$0.url] == nil }, force: false)
     }
 
@@ -610,7 +614,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
     }
 
+    private func showComponentTotals() {
+        guard let settingsModel else { return }
+        // Merged, so that the numbers don't blink while a refresh reads everything again.
+        let read = states.compactMap { url, state in state.details.map { (url.absoluteString, $0.componentTotal) } }
+        let totals = settingsModel.componentTotals.merging(read) { $1 }
+        // Assigning redraws the window, even an equal value.
+        if settingsModel.componentTotals != totals { settingsModel.componentTotals = totals }
+        // Kept while a page is not read yet.
+        let known = settingsModel.brokenSelections
+        let broken = Set((config.ungrouped + config.groups.flatMap(\.services)).filter { s in
+            s.components != nil && states[s.url]?.details.map { $0.watching == nil } ?? known.contains(s.url)
+        }.map(\.url))
+        if settingsModel.brokenSelections != broken { settingsModel.brokenSelections = broken }
+    }
+
     private func render() {
+        showComponentTotals()
         let current = config.services.map { states[$0.url] ?? ServiceState() }
         if noInternet(current, online: online ?? (hasPath ? nil : false)) {
             if offlineSince == nil { offlineSince = Date() }
@@ -776,7 +796,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch state.status {
         case .failure(let error): return error.localizedDescription
         case .success:
-            guard let incidents = state.details?.incidents.filter({ !$0.longRunning }), let first = incidents.first else { return nil }
+            guard let incidents = state.details?.incidents.filter({ !$0.longRunning && $0.watched }), let first = incidents.first else { return nil }
             return first.line() + (incidents.count > 1 ? "  +\(incidents.count - 1) more" : "")
         case nil: return nil
         }
@@ -788,7 +808,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch state.status {
         case nil: parts.append("updating")
         case .failure: parts.append(offline ? lastKnown(state.known) : "unreachable")
-        case .success(let page): parts.append(page.description)
+        case .success(let page):
+            if let w = state.details?.watching { parts.append("watching \(w.names.count) of \(state.details?.componentTotal ?? 0) components") }
+            parts.append(page.description)
         }
         if let uptime = state.details?.uptime { parts.append("\(RowView.percentText(uptime.percent)) uptime over \(uptime.days.count) days") }
         if !offline, let note = note(state) { parts.append(note) }
@@ -824,9 +846,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return (titled("\(service.name) — unreachable", Glyph.dashed(Glyph.color(nil)), color: .secondaryLabelColor), error.localizedDescription, url)
         case .success(let page):
             let incidents = state.details?.incidents ?? []
-            let tip = incidents.isEmpty ? nil : incidents.map { $0.line() }.joined(separator: "\n")
-            return (titled("\(service.name) — \(page.description)", Glyph(page.level)), tip, url)
+            var lines = incidents.filter(\.watched).map { $0.line() }
+            var count = ""
+            if let watching = state.details?.watching {
+                count = " \(watching.names.count) of \(state.details?.componentTotal ?? 0)"
+                lines.insert("Watching: " + Self.short(watching.names, separator: ", "), at: 0)
+                let elsewhere = watching.elsewhere + incidents.filter { !$0.watched }.map { $0.line() }
+                if !elsewhere.isEmpty { lines.append("Not watched:\n" + Self.short(elsewhere, separator: "\n")) }
+            } else if service.components != nil {
+                lines.append("A watched component is gone from the page, so the whole page counts. Choose again in Settings.")
+            }
+            let title = NSMutableAttributedString(attributedString: titled("\(service.name)\(count) — \(page.description)", Glyph(page.level)))
+            // After the glyph, its two spaces and the name.
+            title.addAttribute(.foregroundColor, value: NSColor.secondaryLabelColor,
+                               range: NSRange(location: 3 + (service.name as NSString).length, length: (count as NSString).length))
+            return (title, lines.isEmpty ? nil : lines.joined(separator: "\n"), url)
         }
+    }
+
+    /// The first 8 of `items` and how many more.
+    private static func short(_ items: [String], separator: String) -> String {
+        (items.prefix(8) + (items.count > 8 ? ["+\(items.count - 8) more"] : [])).joined(separator: separator)
     }
 
     /// Two lines: the outage, and below the name's left edge what was tried and for how long.
@@ -928,10 +968,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if parts[o.component] == nil { order.append(o.component) }
             parts[o.component, default: []].append("\(o.status.replacingOccurrences(of: "_", with: " ")) \(span.string(from: o.seconds) ?? "")")
         }
-        let limit = 8
-        var lines = order.prefix(limit).map { "\($0) — \(parts[$0]!.joined(separator: ", "))" }
-        if order.count > limit { lines.append("+\(order.count - limit) more") }
-        return ([head] + lines).joined(separator: "\n")
+        let lines = order.map { "\($0) — \(parts[$0]!.joined(separator: ", "))" }
+        return "\(head)\n\(short(lines, separator: "\n"))"
     }
 
     private func disabled(_ title: String) -> NSMenuItem {
@@ -1035,6 +1073,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if settingsWindow == nil {
             let onChange: (Config) -> Void = { [weak self] in self?.configChanged($0) }
             let model = SettingsModel(config: config, fetcher: fetcher, onChange: onChange)
+            settingsModel = model
+            showComponentTotals()
             #if SPARKLE
             model.updater = updater?.updater
             #endif

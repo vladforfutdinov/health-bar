@@ -4,13 +4,16 @@ import Foundation
 struct StatuspageSummary: Decodable {
     struct Page: Decodable { let name: String?; let url: URL }
     struct Status: Decodable { let indicator: String; let description: String }
-    struct Component: Decodable { let id: String; let name: String; let group: Bool?; let groupId: String? }
+    struct Component: Decodable { let id: String; let name: String; let group: Bool?; let groupId: String?; let status: Lossy<String>? }
     struct Event: Decodable {
+        struct Affected: Decodable { let id: String }
+
         let name: String
         let status: String
-        let startedAt: LossyDate?
-        let createdAt: LossyDate?
-        let scheduledFor: LossyDate?
+        let startedAt: Lossy<Date>?
+        let createdAt: Lossy<Date>?
+        let scheduledFor: Lossy<Date>?
+        let components: Lossy<[Affected]>?
     }
 
     let page: Page
@@ -41,7 +44,7 @@ struct ComponentImpacts: Decodable {
         let status: String
     }
 
-    let componentImpacts: [Impact]
+    var componentImpacts: [Impact]
 }
 
 /// incident.io `/proxy/<host>`: the page's own feed; only the component names and groups are read.
@@ -65,11 +68,11 @@ struct IncidentIOPage: Decodable {
     }
 }
 
-/// `nil` instead of an error for an unreadable date, so an optional detail can't make a page unreadable.
-struct LossyDate: Decodable {
-    let value: Date?
+/// `nil` instead of an error for an unreadable value, so an optional detail can't make a page unreadable.
+struct Lossy<T: Decodable>: Decodable {
+    let value: T?
 
-    init(from decoder: Decoder) throws { value = try? decoder.singleValueContainer().decode(Date.self) }
+    init(from decoder: Decoder) throws { value = try? decoder.singleValueContainer().decode(T.self) }
 }
 
 func decoder() -> JSONDecoder {
@@ -125,15 +128,54 @@ extension StatuspageSummary {
         }, uniquingKeysWith: { a, _ in a })
     }
 
-    func details(uptime: Uptime?) -> ServiceDetails {
-        let current = (incidents ?? []).map { Incident(name: $0.name, stage: $0.status, since: $0.startedAt?.value ?? $0.createdAt?.value) }
-        let maintenance = (scheduledMaintenances ?? []).filter { $0.status == "in_progress" }
-            .map { Incident(name: $0.name, stage: $0.status, since: $0.scheduledFor?.value) }
-        return ServiceDetails(
-            pageURL: page.url,
-            incidents: current + maintenance,
-            uptime: uptime
-        )
+    /// Components that can be followed: the leaves with a readable status, without GitHub's "Visit
+    /// www.githubstatus.com for more information", a note entered as a component.
+    private var followable: [(id: String, status: String)] {
+        (components ?? []).filter { $0.group != true && !($0.name.hasPrefix("Visit ") && $0.name.hasSuffix(" for more information")) }.compactMap { c in c.status?.value.map { (c.id, $0) } }
+    }
+
+    /// Sorted by name, which also keeps a group's components together.
+    /// - Parameter names: names to prefer: an incident.io summary has no groups, so components of different groups
+    ///   can share a name in it.
+    func pageComponents(names: [String: String] = [:]) -> [PageComponent] {
+        let names = componentNames.merging(names) { $1 }
+        return followable.map { PageComponent(id: $0.id, name: names[$0.id] ?? $0.id) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// The worst status among the components `ids`; `nil` when one of them is not on the page.
+    func watched(_ ids: Set<String>, names: [String: String] = [:]) -> (status: PageStatus, watching: Watching)? {
+        let all = followable, chosen = all.filter { ids.contains($0.id) }
+        guard Set(chosen.map(\.id)) == ids, let worst = chosen.max(by: { severity($0.status) < severity($1.status) })?.status else { return nil }
+        let names = componentNames.merging(names) { $1 }
+        return (
+            PageStatus(level: Level(componentStatus: worst), description: worst.replacingOccurrences(of: "_", with: " ").capitalized),
+            Watching(names: chosen.map { names[$0.id] ?? $0.id }, elsewhere: all.filter {
+                !ids.contains($0.id) && Level(componentStatus: $0.status) != .ok
+            }.map { "\(names[$0.id] ?? $0.id) — \($0.status.replacingOccurrences(of: "_", with: " "))" }))
+    }
+
+    private func severity(_ status: String) -> (Int, Int) {
+        (Level(componentStatus: status).rawValue, status == "partial_outage" ? 1 : 0)
+    }
+
+    /// - Parameters:
+    ///   - watched: what `watched(_:)` gave for `ids`; `nil` takes the whole page.
+    func details(uptime: Uptime?, watched: (status: PageStatus, watching: Watching)? = nil, ids: Set<String> = []) -> ServiceDetails {
+        let leaves = Set(followable.map(\.id))
+        /// An incident that names no component counts when a followed one has a problem.
+        func isWatched(_ event: Event) -> Bool {
+            guard let watched else { return true }
+            let affected = Set(event.components?.value?.map(\.id) ?? []).intersection(leaves)
+            return affected.isEmpty ? watched.status.level != .ok : !affected.isDisjoint(with: ids)
+        }
+        let current = (incidents ?? []).map {
+            Incident(name: $0.name, stage: $0.status, watched: isWatched($0), since: $0.startedAt?.value ?? $0.createdAt?.value)
+        }
+        let maintenance = (scheduledMaintenances ?? []).filter { $0.status == "in_progress" }.map {
+            Incident(name: $0.name, stage: $0.status, watched: isWatched($0), since: $0.scheduledFor?.value)
+        }
+        return ServiceDetails(pageURL: page.url, incidents: current + maintenance, uptime: uptime, watching: watched?.watching, componentTotal: followable.count)
     }
 }
 

@@ -73,6 +73,8 @@ public func noInternet(_ states: [ServiceState], online: Bool?) -> Bool {
 public struct RecoveryWatch: Sendable {
     private var pending: Set<URL> = []
     private var recovered: [ServiceConfig] = []
+    /// Forgotten and not read since: whether they are down is not known yet.
+    private var unread: Set<URL> = []
 
     public init() {}
 
@@ -82,12 +84,21 @@ public struct RecoveryWatch: Sendable {
         return page.level >= .degraded
     }
 
+    /// Stops waiting for `url` without counting it as recovered, say when its status now means something else.
+    public mutating func forget(_ url: URL) {
+        pending.remove(url)
+        recovered.removeAll { $0.url == url }
+        unread.insert(url)
+    }
+
     /// Takes in the current states; a service that can't be read keeps waiting, one no longer in `services` is dropped.
     /// - Returns: the names of the recovered services once none is waiting or still loading, else `nil`.
     public mutating func update(_ services: [ServiceConfig], _ states: [URL: ServiceState]) -> [String]? {
         pending.formIntersection(services.map(\.url))
+        unread.formIntersection(services.map(\.url))
         for service in services {
             guard let state = states[service.url], case .success? = state.status else { continue }
+            unread.remove(service.url)
             if Self.isDown(state) {
                 pending.insert(service.url)
                 recovered.removeAll { $0.url == service.url }
@@ -96,6 +107,6 @@ public struct RecoveryWatch: Sendable {
             }
         }
         let loading = services.contains { states[$0.url]?.status == nil }
-        return pending.isEmpty && !loading ? recovered.map(\.name) : nil
+        return pending.isEmpty && unread.isEmpty && !loading ? recovered.map(\.name) : nil
     }
 }

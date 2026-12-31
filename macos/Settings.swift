@@ -21,6 +21,16 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var message: String?
     /// Positions of clicked rows among the list's top-level ones: ungrouped services, then groups.
     let topRowClicks = PassthroughSubject<Int, Never>()
+    /// How many components each page has, by address, as last read; kept between launches so that the list shows
+    /// them at once.
+    @Published var componentTotals = UserDefaults.standard.dictionary(forKey: totalsKey) as? [String: Int] ?? [:] {
+        didSet { UserDefaults.standard.set(componentTotals, forKey: Self.totalsKey) }
+    }
+    private static let totalsKey = "componentTotals"
+    /// Services with a selected component gone from the page, so that the whole page counts.
+    @Published var brokenSelections: Set<URL> = []
+    /// Pages whose total was read since launch.
+    private var totalsRead: Set<URL> = []
     #if SPARKLE
     var updater: SPUUpdater?
     #endif
@@ -53,6 +63,21 @@ final class SettingsModel: ObservableObject {
         return await fetcher.answers(url)
     }
 
+    /// Reads how many components a page has, for services that aren't polled; once per launch, unless it fails.
+    func loadTotal(_ url: URL) async {
+        // Rows scrolled past are not worth a request.
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard !Task.isCancelled, !totalsRead.contains(url), let total = try? await fetcher.componentTotal(url) else { return }
+        totalsRead.insert(url)
+        if componentTotals[url.absoluteString] != total { componentTotals[url.absoluteString] = total }
+    }
+
+    /// What can be followed on the page at `text`; `nil` when it can't be read.
+    func components(_ text: String) async -> [PageComponent]? {
+        guard let url = ServiceConfig.pageURL(from: text) else { return nil }
+        return try? await fetcher.components(url)
+    }
+
     /// Adds or updates a service from the service sheet. A new or changed address must serve a readable status feed;
     /// an empty name takes the page's own.
     /// - Returns: why it was refused, or `nil` once saved.
@@ -76,10 +101,12 @@ final class SettingsModel: ObservableObject {
         let name = typed.isEmpty ? (pageName ?? url.host ?? url.absoluteString) : typed
         var c = config
         if let original = draft.original, let old = (c.ungrouped + c.groups.flatMap(\.services)).first(where: { $0.url == original }) {
-            c.replace(original, with: ServiceConfig(name: name, url: url, enabled: old.enabled), inGroup: draft.group)
+            c.replace(original, with: ServiceConfig(name: name, url: url, enabled: old.enabled, components: draft.components), inGroup: draft.group)
         } else {
-            c.add(ServiceConfig(name: name, url: url), toGroup: draft.group)
+            c.add(ServiceConfig(name: name, url: url, components: draft.components), toGroup: draft.group)
         }
+        // Chosen anew, so not known to be broken until read.
+        brokenSelections.remove(url)
         config = c
         return nil
     }
@@ -110,6 +137,8 @@ struct ServiceDraft: Identifiable {
     var address: String
     var name: String
     var group: String
+    /// Ids of the followed components; `nil` follows the whole page.
+    var components: [String]?
     var id: String { original?.absoluteString ?? "new" }
 }
 
@@ -240,7 +269,7 @@ struct SettingsView: View {
         }
         .sheet(item: $confirmation, content: ConfirmSheet.init)
         .sheet(item: $editing) { draft in
-            ServiceSheet(draft: draft, groups: model.config.groups, probe: model.probe) { draft in
+            ServiceSheet(draft: draft, groups: model.config.groups, probe: model.probe, load: model.components) { draft in
                 let problem = await model.save(draft)
                 if problem == nil {
                     if !filtering || draft.original == nil { expanded.insert(draft.group) }
@@ -427,7 +456,7 @@ struct SettingsView: View {
 
     private func editSelected() {
         if let (s, group) = selectedService {
-            editing = ServiceDraft(original: s.url, address: s.url.absoluteString, name: s.name, group: group)
+            editing = ServiceDraft(original: s.url, address: s.url.absoluteString, name: s.name, group: group, components: s.components)
         } else if let g = selectedGroup {
             editingGroup = GroupDraft(group: g)
         }
@@ -464,7 +493,7 @@ struct SettingsView: View {
         let row = "s:" + s.url.absoluteString
         let edit = {
             select(row)
-            editing = ServiceDraft(original: s.url, address: s.url.absoluteString, name: s.name, group: group)
+            editing = ServiceDraft(original: s.url, address: s.url.absoluteString, name: s.name, group: group, components: s.components)
         }
         let enabled = Binding(get: { service.wrappedValue.enabled }, set: { service.wrappedValue.enabled = $0; select(row) })
         return HStack {
@@ -473,11 +502,19 @@ struct SettingsView: View {
                 Toggle(s.name, isOn: enabled).toggleStyle(.checkbox).labelsHidden()
                 Text(s.name).accessibilityHidden(true)
             }
+            if let chosen = s.components, !model.brokenSelections.contains(s.url) {
+                let count = model.componentTotals[s.url.absoluteString].map { "\(chosen.count) of \($0)" } ?? "\(chosen.count) selected"
+                Text(count).foregroundStyle(.secondary).lineLimit(1).accessibilityLabel("Watching \(count) components").help("Watching selected components")
+            } else if let total = model.componentTotals[s.url.absoluteString], total > 1 {
+                Text("all \(total)").foregroundStyle(.secondary).lineLimit(1).accessibilityLabel("Watching all \(total) components").help(s.components == nil ? "Watching the whole page; edit the service to select components"
+                    : "A selected component is gone from the page, so the whole page counts; edit the service to choose again")
+            }
             Spacer()
-            Text(s.url.host ?? s.url.absoluteString).foregroundStyle(.secondary)
+            Text(s.url.host ?? s.url.absoluteString).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).layoutPriority(-1)
             pencil("Edit \(s.name)", action: edit)
             Grip()
         }
+        .task(id: s.enabled ? nil : s.url) { if !s.enabled { await model.loadTotal(s.url) } }
         .contextMenu {
             Button("Move Up") { model.config.shift(s.url, by: -1) }
                 .disabled(filtering || position?.index == 0)
@@ -652,6 +689,7 @@ private struct Grip: View {
 private struct ServiceSheet: View {
     let groups: [ServiceGroup]
     let probe: (String) async -> Bool?
+    let load: (String) async -> [PageComponent]?
     let save: (ServiceDraft) async -> String?
     let delete: (URL) -> Void
     private let isNew: Bool
@@ -663,12 +701,24 @@ private struct ServiceSheet: View {
     @State private var problem: String?
     @State private var saving = false
     @State private var confirmation: Confirmation?
+    /// The page's components, those chosen at opening first; `nil` until read.
+    @State private var available: [PageComponent]?
+    /// Chosen before and no longer on the page.
+    @State private var missing: [PageComponent] = []
+    @State private var unreadable = false
+    @State private var choosing: Bool
+    @State private var chosen: Set<String>
+    @State private var filter = ""
     @Environment(\.dismiss) private var dismiss
 
     init(draft: ServiceDraft, groups: [ServiceGroup], probe: @escaping (String) async -> Bool?,
+         load: @escaping (String) async -> [PageComponent]?,
          save: @escaping (ServiceDraft) async -> String?, delete: @escaping (URL) -> Void) {
         self.groups = groups
         self.probe = probe
+        self.load = load
+        _choosing = State(initialValue: draft.components != nil)
+        _chosen = State(initialValue: Set(draft.components ?? []))
         self.save = save
         self.delete = delete
         isNew = draft.original == nil
@@ -687,12 +737,29 @@ private struct ServiceSheet: View {
                         answers = nil
                         checking = false
                     }
+                    // Ids belong to one page; a trailing slash doesn't make it another.
+                    .onChange(of: page) { _ in
+                        available = nil
+                        missing = []
+                        unreadable = false
+                        choosing = false
+                        chosen = []
+                    }
                     .task { if !isNew { check() } }
                 TextField("Name", text: $draft.name, prompt: Text(isNew ? "From the page" : ""))
                 Picker("Group", selection: $draft.group) {
                     Text("No group").tag(Config.noGroup)
                     Divider()
                     ForEach(groups) { Text($0.name).tag($0.id) }
+                }
+                if !hasNoComponents {
+                    Picker("Watch", selection: $choosing) {
+                        Text("Whole page").tag(false)
+                        Text("Selected components").tag(true)
+                    }
+                    .disabled(!choosing && available == nil)
+                    .help(unreadable ? "The page's components can't be read now." : "")
+                    if choosing { componentList }
                 }
             }
             if let problem {
@@ -716,12 +783,70 @@ private struct ServiceSheet: View {
                     .keyboardShortcut(.cancelAction)
                 Button(isNew ? "Add" : "Save", action: commit)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(saving || draft.address.trimmingCharacters(in: .whitespaces).isEmpty || (!isNew && draft.name.trimmingCharacters(in: .whitespaces).isEmpty))
+                    .disabled(saving || (choosing && chosen.isEmpty) || draft.address.trimmingCharacters(in: .whitespaces).isEmpty || (!isNew && draft.name.trimmingCharacters(in: .whitespaces).isEmpty))
             }
         }
         .padding(20)
-        .frame(width: 380)
+        // Only the components list has a use for more room.
+        .frame(minWidth: 380, idealWidth: 380, maxWidth: choosing ? .infinity : 380, maxHeight: choosing ? .infinity : nil)
+        .background(ResizableWindow(resizable: choosing, size: Self.listSize, largest: { largestSize }))
         .sheet(item: $confirmation, content: ConfirmSheet.init)
+    }
+
+    private var page: URL? { ServiceConfig.pageURL(from: draft.address) }
+
+    private var hasNoComponents: Bool {
+        (available?.isEmpty == true && !choosing) || page.map(StatusFetcher.isCloudFeed) == true
+    }
+
+    /// The sheet with the components list, as it opens.
+    private static let listSize = NSSize(width: 380, height: 452)
+
+    /// Where every name fits on one line and every component is in sight.
+    private var largestSize: NSSize {
+        let font = NSFont.systemFont(ofSize: NSFont.systemFontSize), all = missing + (available ?? [])
+        let widest = all.map { ($0.name as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        // Around a name: 128 pt of labels and the checkbox, 26 of padding, 16 for a scroll bar. Around the list: 282, 12 of it padding.
+        return NSSize(width: max(Self.listSize.width, ceil(widest) + 170),
+                      height: max(Self.listSize.height, 294 + 20.5 * CGFloat(all.count)))
+    }
+
+    private var componentList: some View {
+        let query = filter.trimmingCharacters(in: .whitespaces)
+        let shown = (missing + (available ?? [])).filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) }
+        // Without those gone from the page: choosing them again would make the whole page count.
+        let ids = Set(shown.map(\.id)).subtracting(missing.map(\.id)), allChosen = !ids.isEmpty && ids.isSubset(of: chosen)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TextField("Filter", text: $filter, prompt: Text("Filter by name")).labelsHidden()
+                // Only for what the filter found: everything at once is the whole page.
+                Button(allChosen ? "Deselect All" : "Select All") { chosen = allChosen ? chosen.subtracting(ids) : chosen.union(ids) }
+                    .disabled(query.isEmpty || ids.isEmpty)
+                    .help("Select or deselect all components found by the filter")
+                    .accessibilityLabel(allChosen ? "Deselect all found" : "Select all found")
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    ForEach(shown) { component in
+                        Toggle(component.name, isOn: Binding(
+                            get: { chosen.contains(component.id) },
+                            set: { if $0 { chosen.insert(component.id) } else { chosen.remove(component.id) } }))
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+            }
+            .frame(minHeight: 120, idealHeight: 170, maxHeight: .infinity)
+            .border(.separator)
+            if let available {
+                let gone = missing.contains { chosen.contains($0.id) }
+                Text(chosen.isEmpty ? "Select at least one component."
+                     : gone ? "One is gone, so the whole page counts." : "\(chosen.count) of \(available.count) selected")
+                    .foregroundStyle(gone ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            } else {
+                Text(unreadable ? "The components can't be read now." : "Reading the components…").foregroundStyle(.secondary)
+            }
+        }
     }
 
     /// Green check when the address answers 200, a warning when it doesn't, a spinner while checking.
@@ -749,11 +874,27 @@ private struct ServiceSheet: View {
             checking = false
             answers = result
         }
+        // Not after the check above: a page may answer GET but not HEAD. Once read, the list keeps its order.
+        guard available == nil, let page else { return }
+        unreadable = false
+        Task {
+            let components = await load(address)
+            guard page == self.page, available == nil else { return }
+            guard let components else {
+                unreadable = true
+                return
+            }
+            unreadable = false
+            let known = Set(components.map(\.id))
+            missing = chosen.subtracting(known).sorted().map { PageComponent(id: $0, name: "No longer on the page") }
+            available = components.filter { chosen.contains($0.id) } + components.filter { !chosen.contains($0.id) }
+        }
     }
 
     private func commit() {
         saving = true
         problem = nil
+        draft.components = choosing ? chosen.sorted() : nil
         Task {
             problem = await save(draft)
             saving = false
@@ -877,5 +1018,73 @@ private struct PingHostsField: View {
         let typed = NetworkCheck.hosts(from: text)
         invalid = typed == nil
         if let typed, typed != hosts { hosts = typed }
+    }
+}
+
+/// Lets the user resize the window this view is in; SwiftUI makes sheets without it.
+private struct ResizableWindow: NSViewRepresentable {
+    let resizable: Bool
+    /// The least content size, and the size at which resizing starts.
+    let size: NSSize
+    let largest: () -> NSSize
+
+    final class Probe: NSView {
+        var settings: ResizableWindow?
+        /// What the user made it.
+        private var chosen: NSSize?
+        private var limit = NSSize.zero
+
+        override func viewDidMoveToWindow() {
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else { return }
+            center.addObserver(self, selector: #selector(resizeBegins), name: NSWindow.willStartLiveResizeNotification, object: window)
+            center.addObserver(self, selector: #selector(resized), name: NSWindow.didResizeNotification, object: window)
+            center.addObserver(self, selector: #selector(resizeEnds), name: NSWindow.didEndLiveResizeNotification, object: window)
+            apply()
+        }
+
+        @objc private func resizeBegins() {
+            limit = settings?.largest() ?? .zero
+            setLimits()
+        }
+
+        @objc private func resizeEnds() { chosen = window?.contentLayoutRect.size }
+
+        /// SwiftUI resets the limits on each layout, and sizes the sheet anew when its content changes, say by an error.
+        @objc private func resized() {
+            guard let window, settings?.resizable == true else { return }
+            if window.inLiveResize { setLimits() } else { DispatchQueue.main.async { [weak self] in self?.restore() } }
+        }
+
+        private func setLimits() {
+            guard let window, let settings else { return }
+            window.contentMinSize = settings.size
+            window.contentMaxSize = limit
+        }
+
+        private func restore() {
+            guard let window, let settings, settings.resizable, !window.inLiveResize else { return }
+            let size = chosen ?? settings.size
+            if window.contentLayoutRect.size != size { window.setContentSize(size) }
+        }
+
+        func apply() {
+            guard let window, let settings, window.styleMask.contains(.resizable) != settings.resizable else { return }
+            if settings.resizable {
+                window.styleMask.insert(.resizable)
+                DispatchQueue.main.async { [weak self] in self?.restore() }
+            } else {
+                window.styleMask.remove(.resizable)
+                chosen = nil
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+
+    func updateNSView(_ view: Probe, context: Context) {
+        view.settings = self
+        view.apply()
     }
 }

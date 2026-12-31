@@ -46,8 +46,8 @@ A page serving only the two required files shows status and incidents, without t
 ```
 
 - `components`, `incidents`, `scheduled_maintenances` — optional arrays.
-- Component: `id`, `name` required; `group` (bool) and `group_id` optional. Leaf components (`group` not `true`) are the ones asked for uptime; a leaf in a group is labelled `Group · Name`.
-- Incident: `name` and `status` required, shown as `name — status`; other fields are ignored.
+- Component: `id`, `name` required; `group` (bool) and `group_id` optional. Leaf components (`group` not `true`) are the ones asked for uptime; a leaf in a group is labelled `Group · Name`. With a `status` (`operational`, `under_maintenance`, `degraded_performance`, `partial_outage`, `major_outage`) a leaf can be chosen under Watch in the service sheet; an incident then says which ones it affects in its own optional `components`: `[{ "id": … }]`.
+- Incident: `name` and `status` required, shown as `name — status`. `started_at` or `created_at` (for a maintenance, `scheduled_for`), ISO 8601, adds how long it has lasted. Other fields are ignored.
 - `incidents` must list unresolved incidents only — every entry is shown as active.
 - A scheduled maintenance is shown only while its `status` is `in_progress`.
 
