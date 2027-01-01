@@ -212,20 +212,26 @@ final class StatusTests: XCTestCase {
             setup.protocolClasses = [Slow.self]
             return StatusFetcher(session: URLSession(configuration: setup))
         }
-        /// Reads all `hosts` at once, each `times` in a row; returns how many were read.
+        /// Reads all `hosts` at once, each `times` in a row; returns how many were read, or -1 when it takes over 10 s:
+        /// a lost place in the queue leaves reads waiting for ever.
         static func read(_ hosts: [String], _ fetcher: StatusFetcher, times: Int = 1) async -> Int {
             lock.withLock { if running == 0 { most = 0; asked = 0 } }
-            return await withTaskGroup(of: Bool.self) { group in
-                for host in hosts {
-                    group.addTask {
-                        for _ in 0..<times {
-                            guard (try? await fetcher.componentTotal(URL(string: "https://\(host).example.com")!)) == 1 else { return false }
+            let reads = Task {
+                await withTaskGroup(of: Bool.self) { group in
+                    for host in hosts {
+                        group.addTask {
+                            for _ in 0..<times {
+                                guard (try? await fetcher.componentTotal(URL(string: "https://\(host).example.com")!)) == 1 else { return false }
+                            }
+                            return true
                         }
-                        return true
                     }
+                    return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
                 }
-                return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
             }
+            let done = XCTestExpectation(description: "read")
+            Task { _ = await reads.value; done.fulfill() }
+            return await XCTWaiter().fulfillment(of: [done], timeout: 10) == .completed ? await reads.value : -1
         }
     }
 
