@@ -3,18 +3,42 @@
     <channel>
         <title>HealthBar</title>
         <item>
-            <title>0.4.1</title>
-            <pubDate>Mon, 07 Dec 2026 17:57:04 +0000</pubDate>
-            <sparkle:version>64</sparkle:version>
-            <sparkle:shortVersionString>0.4.1</sparkle:shortVersionString>
+            <title>0.5.0</title>
+            <pubDate>Fri, 01 Jan 2027 17:23:24 +0000</pubDate>
+            <sparkle:version>75</sparkle:version>
+            <sparkle:shortVersionString>0.5.0</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description><![CDATA[<h2>Fixes</h2>
+            <description><![CDATA[<h2>Security</h2>
 <ul>
-<li><strong>Clicking a group in Settings folds and unfolds it on macOS 27</strong> too; in 0.4.0 the click did nothing there.</li>
-<li>Return on a group opens its edit sheet again, and so does a double click.</li>
+<li><strong>Only web addresses are opened from status pages.</strong> A click on a service used to open whatever address its page sent, app links and files included. Update if you watch pages you don't fully trust.</li>
+</ul>
+<h2>Menu</h2>
+<ul>
+<li><strong>Services with problems come first</strong>, worst first, then unreachable ones.</li>
+<li>An incident shows how long ago it began.</li>
+<li>An incident on a page that still says all is operational shows at the next check; it could take up to an hour.</li>
+<li><strong>Notify When Resolved</strong>: a notification once the services that are down have recovered.</li>
+<li>⌘R refreshes without closing the menu.</li>
+</ul>
+<h2>Network status</h2>
+<ul>
+<li>Optional <strong>network dot in the middle of the ring</strong>: green when the addresses you choose reply to a ping, red when none does. Off by default: Settings → Show network status in the icon.</li>
+<li>Without internet the menu says so in one row and keeps the last known statuses.</li>
+</ul>
+<h2>Services</h2>
+<ul>
+<li><strong>Watch only the components you use</strong>: open a service in Settings and choose them. The list shows how many each service has.</li>
+<li><strong>Azure and Azure DevOps</strong> in the list, unchecked.</li>
+<li>LangSmith is no longer in the built-in list: its page stopped publishing a readable status.</li>
+</ul>
+<h2>Fixes</h2>
+<ul>
+<li>On a slow connection with many services, pages are read 8 requests at a time, so they no longer time out together and show as unreachable.</li>
+<li>A very large answer from a page no longer takes up memory: reading stops at 8 MB.</li>
+<li>New logo.</li>
 </ul>]]></description>
-            <enclosure url="https://github.com/vladforfutdinov/health-bar/releases/download/v0.4.1/HealthBar.zip" length="1693949" type="application/octet-stream" sparkle:edSignature="boHPS+kIsXgEMrOOzi7CNDj+MX+N3Ma08VQ565KeZkML7YO0RVxCBoJX3MZcD0l0zwqpPEdy5OjZcnGNx10bCQ=="/>
+            <enclosure url="https://github.com/vladforfutdinov/health-bar/releases/download/v0.5.0/HealthBar.zip" length="1888835" type="application/octet-stream" sparkle:edSignature="TFHtaB+gC5QryLTBL+J/C74SV9ZtAP4ByHhVha4LlDtGoNwGv8ued8v3vmSJrBP+l9kjCvbnPokruulJMja1DQ=="/>
         </item>
     </channel>
 </rss>
