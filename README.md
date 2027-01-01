@@ -14,7 +14,7 @@ brew install --cask vladforfutdinov/healthbar/healthbar
 
 - **One ring for everything.** One sector per checked service (at most 10), problems first, worst first; green fills the rest.
 
-  <img src="assets/ring.png" width="88" alt="Four menu bar rings: all green; one degraded of 6; outage, maintenance and unreachable among 8; 20 services with problems scaled to 10 sectors">
+  <img src="assets/ring.png" width="96" alt="Four menu bar rings: all green; one degraded of 6; outage, maintenance and unreachable among 8; 20 services with problems scaled to 10 sectors">
 
 - **A row per service**: its status, the current incident, and a 30-day uptime strip; a click opens the status page.
 - **About 120 built-in status pages** in groups, AWS, Azure, Google Cloud and Oracle Cloud among them, plus any Atlassian Statuspage or incident.io page, or your own that serves the same JSON ([docs/STATUS_API.md](docs/STATUS_API.md)).
@@ -24,7 +24,7 @@ brew install --cask vladforfutdinov/healthbar/healthbar
 - **Keyboard and VoiceOver** reach every service in the menu; Settings works from the keyboard too.
 - **Automatic updates.**
 
-<img src="assets/settings.png" width="480" alt="HealthBar Settings: services in groups with checkboxes, the poll interval and Launch at Login">
+<img src="assets/settings.png" width="480" alt="HealthBar Settings: services in groups with checkboxes, the poll interval, Launch at Login, network status and updates">
 
 Colours, menu, Settings and where the data comes from: [docs/USAGE.md](docs/USAGE.md). The built-in pages: [docs/SERVICES.md](docs/SERVICES.md).
 
