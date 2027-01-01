@@ -865,7 +865,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return (titled("\(service.name) — unreachable", Glyph.dashed(Glyph.color(nil)), color: .secondaryLabelColor), error.localizedDescription, url)
         case .success(let page):
             let incidents = state.details?.incidents ?? []
-            var lines = [incidents.filter(\.watched).map { $0.line() }].filter { !$0.isEmpty }.map { Self.short($0, separator: "\n") }
+            let active = incidents.filter(\.watched).map { $0.line() }
+            var lines = active.isEmpty ? [] : [Self.short(active, separator: "\n")]
             var count = ""
             if let watching = state.details?.watching {
                 count = " \(watching.names.count) of \(state.details?.componentTotal ?? 0)"

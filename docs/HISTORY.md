@@ -251,3 +251,9 @@ LangSmith is out of the catalog. Its page moved to regional subpages whose `stat
 ## 2027-01-01-logo-network
 
 - The bars in the centre of the logo (`design/g2.svg`) gave way to a pie of three equal sectors in the network dot's states: replies (green), no reply (red), no answer yet (grey). Its radius keeps the dot-to-ring proportion of the menu bar icon; no sector sits next to a ring sector of its own colour.
+
+## 2027-01-01-ponytail-review
+
+- `collect` gathers bytes in an array: 2 MB took about 50 ms of CPU with `Data.append`, about 6 ms this way (`-O`, local HTTP server).
+- HTTP 429 on a strip read is retried in 5 minutes like other passing failures; as a 4xx it used to leave the row without a strip for up to an hour.
+- The fetcher remembers only which pages are on Statuspage: the incident.io value was stored and never read.

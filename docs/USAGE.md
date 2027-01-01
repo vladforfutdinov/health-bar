@@ -66,4 +66,4 @@ Cloud providers with a format of their own are recognised by address and read in
 
 An AWS event with no update for 7 days stays in the tooltip but no longer affects the status: AWS keeps some regional events open for months. So does an Azure entry without affected services or regions: those are notices, and some stay up for days.
 
-The strip endpoints are the pages' own undocumented feeds; if one fails the previous strip stays (after Refresh there is none, and the strip is left out), and it is asked for again in 5 minutes, or in an hour if the page refused the request (HTTP 4xx). The platform is detected by `component_impacts` answering 404 on Statuspage hosts.
+The strip endpoints are the pages' own undocumented feeds; if one fails the previous strip stays (after Refresh there is none, and the strip is left out), and it is asked for again in 5 minutes, or in an hour if the page refused the request (HTTP 4xx except 429, too many requests). The platform is detected by `component_impacts` answering 404 on Statuspage hosts.

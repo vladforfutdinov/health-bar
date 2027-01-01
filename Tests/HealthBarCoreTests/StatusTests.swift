@@ -168,22 +168,27 @@ final class StatusTests: XCTestCase {
     private final class Stub: URLProtocol {
         static var bodies: [String: String] = [:]
         static var asked: [String] = []
+        /// Status by path for answers with a body; 200 if absent.
+        static var codes: [String: Int] = [:]
+        static func fetcher() -> StatusFetcher {
+            let setup = URLSessionConfiguration.ephemeral
+            setup.protocolClasses = [Stub.self]
+            return StatusFetcher(session: URLSession(configuration: setup))
+        }
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
         override func stopLoading() {}
         override func startLoading() {
             let url = request.url!, body = Self.bodies[url.path]
             Self.asked.append(url.path + (url.query.map { "?" + $0 } ?? ""))
-            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: body == nil ? 404 : 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: body == nil ? 404 : Self.codes[url.path] ?? 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: Data((body ?? "").utf8))
             client?.urlProtocolDidFinishLoading(self)
         }
     }
 
     func testPollingFollowedComponents() async throws {
-        let setup = URLSessionConfiguration.ephemeral
-        setup.protocolClasses = [Stub.self]
-        let fetcher = StatusFetcher(session: URLSession(configuration: setup))
+        let fetcher = Stub.fetcher()
         Stub.bodies = ["/api/v2/summary.json": page3, "/uptime_showcase": #"{"values":[{"component":"a","thirty":99.5}],"timelines":{"a":{"days":[{"date":"2026-12-01","outages":{}}]}}}"#]
         let now = date("2026-12-31T12:00:00Z"), url = URL(string: "https://example.com")!
         var state = await fetcher.poll(ServiceConfig(name: "E", url: url, components: ["a"]), ServiceState(), force: false, now: now)
@@ -204,9 +209,7 @@ final class StatusTests: XCTestCase {
     }
 
     func testPollingWholePage() async throws {
-        let setup = URLSessionConfiguration.ephemeral
-        setup.protocolClasses = [Stub.self]
-        let fetcher = StatusFetcher(session: URLSession(configuration: setup))
+        let fetcher = Stub.fetcher()
         let summary = { (indicator: String, incidents: String) in
             #"{"page":{"url":"https://example.com"},"status":{"indicator":"\#(indicator)","description":"D"},"components":[{"id":"a","name":"A","status":"operational"}],"incidents":[\#(incidents)]}"#
         }
@@ -261,12 +264,20 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(Stub.asked, ["/api/v2/summary.json"], "refused with 404: not yet an hour")
         state = await poll(state, minute: 129)
         XCTAssertGreaterThan(Stub.asked.count, 1)
+
+        Stub.bodies["/uptime_showcase"] = strip(99.5)
+        Stub.codes = ["/uptime_showcase": 429]
+        defer { Stub.codes = [:] }
+        state = await poll(state, minute: 130, force: true)
+        Stub.codes = [:]
+        state = await poll(state, minute: 134)
+        XCTAssertEqual(Stub.asked, ["/api/v2/summary.json"], "too many requests: not yet 5 minutes")
+        state = await poll(state, minute: 135)
+        XCTAssertEqual(state.details?.uptime?.percent, 99.5, "too many requests: asked again in 5 minutes")
     }
 
     func testAnswerTooLarge() async throws {
-        let setup = URLSessionConfiguration.ephemeral
-        setup.protocolClasses = [Stub.self]
-        let fetcher = StatusFetcher(session: URLSession(configuration: setup)), url = URL(string: "https://example.com")!
+        let fetcher = Stub.fetcher(), url = URL(string: "https://example.com")!
         let page = #"{"page":{"name":"\#(String(repeating: "n", count: 100))","url":"https://example.com"},"status":{"indicator":"none","description":""}}"#
         Stub.bodies = ["/api/v2/summary.json": page + String(repeating: " ", count: StatusFetcher.maxBytes - page.utf8.count)]
         let name = try await fetcher.pageName(url)
@@ -276,7 +287,7 @@ final class StatusTests: XCTestCase {
     }
 
     func testUnreadableEntriesAreSkipped() throws {
-        let json = #"{"page":{"url":"https://a.com"},"status":{"indicator":"minor","description":"D"},"components":[{"id":"a","name":null,"status":"operational"},{"id":"b","name":"B","status":"operational"}],"incidents":[{"name":null},{"name":"I","status":"s"}]}"#
+        let json = #"{"page":{"url":"https://a.com"},"status":{"indicator":"minor","description":"D"},"components":[{"id":"a","name":null,"status":"operational"},{"id":"b","name":"B","status":"operational"}],"incidents":[{"name":null},{"name":"I","status":"s"}],"scheduled_maintenances":[{"name":null}]}"#
         let page = try decodeStatuspage(Data(json.utf8))
         XCTAssertEqual(page.pageStatus.level, .degraded)
         XCTAssertEqual(page.pageComponents().map(\.id), ["b"])
@@ -300,9 +311,7 @@ final class StatusTests: XCTestCase {
     }
 
     func testFollowedComponentsOnIncidentIO() async throws {
-        let setup = URLSessionConfiguration.ephemeral
-        setup.protocolClasses = [Stub.self]
-        let fetcher = StatusFetcher(session: URLSession(configuration: setup)), url = URL(string: "https://io.example.com")!
+        let fetcher = Stub.fetcher(), url = URL(string: "https://io.example.com")!
         Stub.bodies = [
             "/api/v2/summary.json": #"{"page":{"url":"https://io.example.com"},"status":{"indicator":"none","description":""},"components":[{"id":"a","name":"eu","status":"operational"},{"id":"b","name":"eu","status":"operational"}]}"#,
             "/proxy/io.example.com": #"{"summary":{"structure":{"items":[{"group":{"name":"Auth","components":[{"component_id":"a","name":"eu"}]}},{"group":{"name":"Storage","components":[{"component_id":"b","name":"eu"}]}}]}}}"#,

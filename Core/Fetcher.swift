@@ -14,17 +14,16 @@ public enum FetchError: Error, LocalizedError {
 
 /// Fetches status pages, detecting per host whether it is Statuspage, incident.io or a `CloudFeed`.
 public actor StatusFetcher {
-    private enum Platform { case statuspage, incidentIO }
-
     /// Length of the uptime strip.
     public static let historyDays = 30
     /// `/uptime_showcase` refuses more components per request.
     private static let showcaseBatch = 60
-    /// Bytes read of one answer, unpacked: a small gzip can hold gigabytes. The largest real one seen is 1.8 MB.
+    /// Bytes read of one answer, unpacked: a small gzip can hold gigabytes.
     static let maxBytes = 8 << 20
 
     private let session: URLSession
-    private var platforms: [URL: Platform] = [:]
+    /// Pages known to run on Statuspage, which are not asked for incident.io data.
+    private var statuspages: Set<URL> = []
     /// Component names from incident.io pages, by page: with their groups, which the summary lacks.
     private var names: [URL: [String: String]] = [:]
 
@@ -46,7 +45,7 @@ public actor StatusFetcher {
 
     /// Reads the summary: status, incidents and components. The strip is read as well if `force` or `stripDue` says so;
     /// a failed strip read keeps the previous one while it covers the same components, and is retried in 5 minutes,
-    /// or in an hour when the page refused it (4xx), as pages without history do.
+    /// or in an hour when the page refused it (4xx but 429), as pages without history do.
     /// With a followed component gone from the page the whole page counts: a needless alarm beats a missed outage.
     public func poll(_ service: ServiceConfig, _ state: ServiceState, force: Bool, now: Date = Date()) async -> ServiceState {
         var s = state
@@ -66,23 +65,22 @@ public actor StatusFetcher {
             return s
         }
         let ids = Set(service.components ?? [])
-        let watched = ids.isEmpty ? nil : summary.watched(ids)
+        let watched = summary.watched(ids)
         let page = watched?.status ?? summary.pageStatus
         let sameScope = (s.details?.watching == nil) == (watched == nil)
         var strip = sameScope ? s.details?.uptime : nil
         if force || !sameScope || stripDue(previous: s.known, current: page.level, lastRead: s.stripAt, now: now) {
+            s.stripAt = now
             do {
                 strip = try await uptime(base, summary: summary, only: watched == nil ? nil : ids, now: now)
-                s.stripAt = now
-            } catch FetchError.http(400..<500) {
-                s.stripAt = now
+            } catch FetchError.http(let code) where (400..<500).contains(code) && code != 429 {
             } catch {
                 s.stripAt = now.addingTimeInterval(300 - stripInterval)
             }
         }
         s.status = .success(page)
         s.known = page.level
-        s.details = summary.details(uptime: strip, watched: ids.isEmpty ? nil : summary.watched(ids, names: names[base] ?? [:]), ids: ids)
+        s.details = summary.details(uptime: strip, watched: summary.watched(ids, names: names[base] ?? [:]), ids: ids)
         return s
     }
 
@@ -90,7 +88,7 @@ public actor StatusFetcher {
     public func components(_ base: URL) async throws -> [PageComponent] {
         if CloudFeed(page: base) != nil { return [] }
         let summary = try await summaryJSON(base)
-        if platforms[base] != .statuspage, let host = base.host,
+        if !statuspages.contains(base), let host = base.host,
            let page = try? decodeIncidentIOPage(await get(base.appendingPathComponent("proxy/\(host)"))) {
             names[base] = page.componentNames
         }
@@ -125,14 +123,13 @@ public actor StatusFetcher {
     }
 
     private func uptime(_ base: URL, summary: StatuspageSummary, only ids: Set<String>? = nil, now: Date) async throws -> Uptime? {
-        if platforms[base] != .statuspage, let host = base.host {
+        if !statuspages.contains(base), let host = base.host {
             let start = historyStart(days: Self.historyDays, now: now)
             let iso = ISO8601DateFormatter()
             do {
                 let data = try await get(base.appendingPathComponent("proxy/\(host)/component_impacts"), query: [
                     "start_at": iso.string(from: start), "end_at": iso.string(from: now),
                 ])
-                platforms[base] = .incidentIO
                 // Names only label the tooltip; the strip is drawn without them.
                 let page = try? decodeIncidentIOPage(await get(base.appendingPathComponent("proxy/\(host)")))
                 if let page { names[base] = page.componentNames }
@@ -140,7 +137,7 @@ public actor StatusFetcher {
                 if let ids { impacts.componentImpacts.removeAll { !ids.contains($0.componentId) } }
                 return impacts.uptime(days: Self.historyDays, now: now, names: page?.componentNames ?? [:])
             } catch FetchError.http(404) {
-                platforms[base] = .statuspage
+                statuspages.insert(base)
             }
         }
         let componentIDs = summary.componentIDs.filter { ids?.contains($0) ?? true }
@@ -152,7 +149,7 @@ public actor StatusFetcher {
                 batches.append(try decodeShowcase(data))
             } catch {
                 // The page may have moved to incident.io: detect it anew next time.
-                platforms[base] = nil
+                statuspages.remove(base)
                 throw error
             }
         }
@@ -181,12 +178,13 @@ public actor StatusFetcher {
 
     /// Off the actor: on it each byte costs about ten times more, and other polls wait.
     private nonisolated static func collect(_ bytes: URLSession.AsyncBytes) async throws -> Data {
-        var data = Data()
+        // An array: `Data.append` costs about eight times more per byte.
+        var data: [UInt8] = []
         for try await byte in bytes {
             guard data.count < maxBytes else { throw FetchError.tooLarge }
             data.append(byte)
         }
-        return data
+        return Data(data)
     }
 }
 
