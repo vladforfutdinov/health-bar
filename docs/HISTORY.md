@@ -247,3 +247,7 @@ LangSmith is out of the catalog. Its page moved to regional subpages whose `stat
 ## 2027-01-01-refresh-key
 
 ⌘R refreshed but closed the menu, while a click on Refresh leaves it open: macOS closes a menu after any item's key equivalent. Tried in the VM (macOS 27.3): a Carbon hot key is held back until the menu closes, a Carbon raw-key handler is not called. What works is a run loop observer in the event-tracking mode that looks at the next key press in the queue and takes it out when it is ⌘R. The hidden twin item stays, for a system where the observer gets nothing.
+
+## 2027-01-01-logo-network
+
+- The bars in the centre of the logo (`design/g2.svg`) gave way to a pie of three equal sectors in the network dot's states: replies (green), no reply (red), no answer yet (grey). Its radius keeps the dot-to-ring proportion of the menu bar icon; no sector sits next to a ring sector of its own colour.

@@ -74,28 +74,16 @@
      id="g1"
      transform="translate(-89.484933,-25.484727)">
     <path
-       style="fill:#34c759;stroke:#34c759;stroke-width:0.2;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0;stroke-dasharray:none;stroke-dashoffset:0;paint-order:fill markers stroke;stop-color:#000000"
-       d="m 98.076111,29.834961 v 4.330078 a 3,3 0 0 0 0.462891,-0.566406 v -3.197266 a 3,3 0 0 0 -0.462891,-0.566406 z"
-       id="logo5-path249" />
+       id="logo5-network-unknown"
+       style="fill:#8e8e93;stroke:#ffffff;stroke-width:0.03;stroke-dasharray:none;paint-order:markers fill stroke"
+       d="M 96,32 L 93.791635,30.725000 A 2.55,2.55 0 0 1 98.208365,30.725000 Z" />
     <path
-       style="fill:#ff3b30;stroke:#ff3b30;stroke-width:0.2;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0;stroke-dasharray:none;stroke-dashoffset:0;paint-order:fill markers stroke;stop-color:#000000"
-       d="m 93.923768,29.834961 a 3,3 0 0 0 -0.462891,0.566406 v 3.197266 a 3,3 0 0 0 0.462891,0.566406 z"
-       id="logo5-path248" />
+       id="logo5-network-ok"
+       style="fill:#34c759;stroke:#ffffff;stroke-width:0.03;stroke-dasharray:none;paint-order:markers fill stroke"
+       d="M 96,32 L 98.208365,30.725000 A 2.55,2.55 0 0 1 96.000000,34.550000 Z" />
     <path
-       style="fill:#ff9500;stroke:#ff9500;stroke-width:0.2;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0;stroke-dasharray:none;stroke-dashoffset:0;paint-order:fill markers stroke;stop-color:#000000"
-       d="m 97.154236,29.231446 v 5.539062 a 3,3 0 0 0 0.460938,-0.242188 v -5.054687 a 3,3 0 0 0 -0.460938,-0.242187 z"
-       id="logo5-path247" />
-    <path
-       style="fill:#8e8e93;stroke:#8e8e93;stroke-width:0.2;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0;stroke-dasharray:none;stroke-dashoffset:0;paint-order:fill markers stroke;stop-color:#000000"
-       d="m 94.845642,29.231446 a 3,3 0 0 0 -0.460937,0.242187 v 5.054687 a 3,3 0 0 0 0.460937,0.242188 z"
-       id="logo5-path246" />
-    <path
-       style="fill:#34c759;stroke:#34c759;stroke-width:0.2;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0;stroke-dasharray:none;stroke-dashoffset:0;paint-order:fill markers stroke;stop-color:#000000"
-       d="m 96.230408,29.008789 v 5.982422 a 3,3 0 0 0 0.462891,-0.07227 V 29.08105 a 3,3 0 0 0 -0.462891,-0.07227 z"
-       id="logo5-path245" />
-    <path
-       style="fill:#34c759;stroke:#34c759;stroke-width:0.2;stroke-linecap:round;stroke-linejoin:round;stroke-miterlimit:0;stroke-dasharray:none;stroke-dashoffset:0;paint-order:fill markers stroke;stop-color:#000000"
-       d="m 95.769471,29.008789 a 3,3 0 0 0 -0.460938,0.07227 v 5.837891 a 3,3 0 0 0 0.460938,0.07227 z"
-       id="logo5-circle206" />
+       id="logo5-network-outage"
+       style="fill:#ff3b30;stroke:#ffffff;stroke-width:0.03;stroke-dasharray:none;paint-order:markers fill stroke"
+       d="M 96,32 L 96.000000,34.550000 A 2.55,2.55 0 0 1 93.791635,30.725000 Z" />
   </g>
 </svg>
