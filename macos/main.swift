@@ -487,6 +487,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         setIcon([], label: "loading")
         config = Config.load()
         UNUserNotificationCenter.current().delegate = self
+        installRefreshKey()
         startTimer()
         startNetworkChecks()
         pathMonitor.pathUpdateHandler = { path in
@@ -501,6 +502,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self, selector: #selector(refresh), name: NSWorkspace.didWakeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(displayOptionsChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
+
+    /// A menu closes after any item's key equivalent, while ⌘R should leave it open like a click on Refresh. An open menu
+    /// takes key presses from the event queue itself, past event monitors, so ⌘R is taken out of the queue first.
+    private func installRefreshKey() {
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, self.menuOpen else { return }
+                // All that are waiting: a held key repeats faster than the menu may be refilled.
+                while let key = NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .eventTracking, dequeue: false),
+                      key.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+                      // With ⌘ down this is the Latin letter in Cyrillic and other layouts as well.
+                      key.characters?.lowercased() == "r" {
+                    NSApp.nextEvent(matching: .keyDown, until: nil, inMode: .eventTracking, dequeue: true)
+                    if !key.isARepeat { RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { self.refresh() } } }
+                }
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
     }
 
     private func startTimer() {

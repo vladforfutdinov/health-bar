@@ -243,3 +243,7 @@ A page that reports all operational with an incident open stays green, with the 
 An answer is cut off at 8 MB unpacked: 1 MB of gzip unpacked to 1 GB and took 2.2 GB of memory. The largest real answer seen is 1.8 MB, an `uptime_showcase`. Text from pages is cut too, since a long one widens the menu.
 
 LangSmith is out of the catalog. Its page moved to regional subpages whose `status.json` holds nulls; the root page answers but lists no components and showed no trace of a regional incident two days earlier, so it could stay green through an outage.
+
+## 2027-01-01-refresh-key
+
+⌘R refreshed but closed the menu, while a click on Refresh leaves it open: macOS closes a menu after any item's key equivalent. Tried in the VM (macOS 27.3): a Carbon hot key is held back until the menu closes, a Carbon raw-key handler is not called. What works is a run loop observer in the event-tracking mode that looks at the next key press in the queue and takes it out when it is ⌘R. The hidden twin item stays, for a system where the observer gets nothing.
