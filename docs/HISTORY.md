@@ -257,3 +257,10 @@ LangSmith is out of the catalog. Its page moved to regional subpages whose `stat
 - `collect` gathers bytes in an array: 2 MB took about 50 ms of CPU with `Data.append`, about 6 ms this way (`-O`, local HTTP server).
 - HTTP 429 on a strip read is retried in 5 minutes like other passing failures; as a 4xx it used to leave the row without a strip for up to an hour.
 - The fetcher remembers only which pages are on Statuspage: the incident.io value was stored and never read.
+
+## 2027-01-01-request-queue
+
+All services used to be read at once. With the 124 of the catalog on a link slowed to 0.25 Mbit/s, 107 ran into the 30 s limit at launch and 17 at the next poll, and showed as unreachable. Now 8 requests run at a time, and a request's time starts when its turn comes: none and none, launch taking 2 minutes. The price on a fast link, all 124: launch 29 s instead of 17, a poll 1.9 s instead of 0.5.
+
+- Spreading the reads over the poll interval was rejected: launch, wake and ⌘R have to be fast, and they are the heaviest reads.
+- "No internet connection" needs every read to fail, which 8 at a time would take minutes without internet. So when a request times out and no other got an answer meanwhile, everything queued starts at once. Failing the queue instead was tried: eight dead pages at its head then made every live one unreachable, poll after poll.

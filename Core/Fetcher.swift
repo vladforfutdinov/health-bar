@@ -21,7 +21,14 @@ public actor StatusFetcher {
     /// Bytes read of one answer, unpacked: a small gzip can hold gigabytes.
     static let maxBytes = 8 << 20
 
+    /// Requests at once: on a slow link more of them share it so thinly that they time out.
+    static let maxRequests = 8
+
     private let session: URLSession
+    private var running = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// Answers received so far, whatever their status.
+    private var answers = 0
     /// Pages known to run on Statuspage, which are not asked for incident.io data.
     private var statuspages: Set<URL> = []
     /// Component names from incident.io pages, by page: with their groups, which the summary lacks.
@@ -149,7 +156,7 @@ public actor StatusFetcher {
                 batches.append(try decodeShowcase(data))
             } catch {
                 // The page may have moved to incident.io: detect it anew next time.
-                statuspages.remove(base)
+                if !Task.isCancelled { statuspages.remove(base) }
                 throw error
             }
         }
@@ -168,12 +175,34 @@ public actor StatusFetcher {
         if !query.isEmpty { parts.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) } }
         var req = URLRequest(url: parts.url!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (bytes, resp) = try await session.bytes(for: req)
-        defer { bytes.task.cancel() }
-        if let code = (resp as? HTTPURLResponse)?.statusCode, !(200..<300).contains(code) {
-            throw FetchError.http(code)
+        await takeSlot()
+        defer { freeSlot() }
+        try Task.checkCancellation()
+        let before = answers
+        do {
+            let (bytes, resp) = try await session.bytes(for: req)
+            defer { bytes.task.cancel() }
+            answers += 1
+            if let code = (resp as? HTTPURLResponse)?.statusCode, !(200..<300).contains(code) {
+                throw FetchError.http(code)
+            }
+            return try await Self.collect(bytes)
+        } catch let error as URLError where error.code == .timedOut && answers == before {
+            // Nobody answered meanwhile: no internet, or dead pages only. In turn, the rest would take minutes to tell.
+            running += waiting.count
+            waiting.forEach { $0.resume() }
+            waiting = []
+            throw error
         }
-        return try await Self.collect(bytes)
+    }
+
+    private func takeSlot() async {
+        if running < Self.maxRequests { running += 1 } else { await withCheckedContinuation { waiting.append($0) } }
+    }
+
+    /// The slot goes to the one waiting longest, if any.
+    private func freeSlot() {
+        if waiting.isEmpty || running > Self.maxRequests { running -= 1 } else { waiting.removeFirst().resume() }
     }
 
     /// Off the actor: on it each byte costs about ten times more, and other polls wait.

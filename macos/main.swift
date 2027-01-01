@@ -436,6 +436,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updatedAt: Date?
     /// Requests started and not answered; a timer poll skips these and reads the rest.
     private var inFlight: [URL: Int] = [:]
+    /// The last read of each service, cancelled by the next so that it holds no place in the queue.
+    private var reads: [URL: Task<Void, Never>] = [:]
     /// Bumped per request; an answer counts only if no later request for its service was started.
     private var requestID = 0
     /// The menu is rebuilt only while open, or when it opens after something changed.
@@ -582,6 +584,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let rechosen = Set(new.services.filter { s in old.services.contains { $0.url == s.url && $0.components != s.components } }.map(\.url))
         states = states.filter { urls.contains($0.key) && !rechosen.contains($0.key) }
         inFlight = inFlight.filter { urls.contains($0.key) && !rechosen.contains($0.key) }
+        for url in reads.keys where inFlight[url] == nil { reads.removeValue(forKey: url)?.cancel() }
         rechosen.forEach { recovery?.forget($0) }
         poll(new.services.filter { states[$0.url] == nil }, force: false)
     }
@@ -613,8 +616,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             requestID += 1
             let id = requestID, url = service.url, before = states[url] ?? ServiceState()
             inFlight[url] = id
+            reads[url]?.cancel()
             // Off the main actor, back through the run loop: the main queue is not drained while the menu is open.
-            Task.detached {
+            reads[url] = Task.detached {
                 let after = await fetcher.poll(service, before, force: force)
                 RunLoop.main.perform(inModes: [.common]) {
                     MainActor.assumeIsolated { [weak self] in self?.apply(after, for: url, request: id) }

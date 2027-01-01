@@ -187,6 +187,85 @@ final class StatusTests: XCTestCase {
         }
     }
 
+    /// Answers after a moment (longer for hosts starting with "late", by their number), or times out for "silent" ones; counts the requests running at once.
+    private final class Slow: URLProtocol {
+        static let lock = NSLock()
+        /// `last`: how many ran when the last one started.
+        static var running = 0, most = 0, last = 0, asked = 0
+        override class func canInit(with request: URLRequest) -> Bool { true }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+        override func stopLoading() {}
+        override func startLoading() {
+            Self.lock.withLock { Self.asked += 1; Self.running += 1; Self.last = Self.running; Self.most = max(Self.most, Self.running) }
+            let host = request.url!.host!, silent = host.hasPrefix("silent")
+            let late = host.hasPrefix("late") ? Double(host.filter(\.isNumber))! * 0.005 : 0
+            DispatchQueue.global().asyncAfter(deadline: .now() + (silent ? 0.3 : 0.03 + late)) { [self] in
+                Self.lock.withLock { Self.running -= 1 }
+                if silent { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
+                client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data(#"{"page":{"url":"https://example.com"},"status":{"indicator":"none","description":"D"},"components":[{"id":"a","name":"A","status":"operational"}]}"#.utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+        static func fetcher() -> StatusFetcher {
+            let setup = URLSessionConfiguration.ephemeral
+            setup.protocolClasses = [Slow.self]
+            return StatusFetcher(session: URLSession(configuration: setup))
+        }
+        /// Reads all `hosts` at once, each `times` in a row; returns how many were read.
+        static func read(_ hosts: [String], _ fetcher: StatusFetcher, times: Int = 1) async -> Int {
+            lock.withLock { if running == 0 { most = 0; asked = 0 } }
+            return await withTaskGroup(of: Bool.self) { group in
+                for host in hosts {
+                    group.addTask {
+                        for _ in 0..<times {
+                            guard (try? await fetcher.componentTotal(URL(string: "https://\(host).example.com")!)) == 1 else { return false }
+                        }
+                        return true
+                    }
+                }
+                return await group.reduce(0) { $0 + ($1 ? 1 : 0) }
+            }
+        }
+    }
+
+    func testEightRequestsAtOnce() async {
+        let fetcher = Slow.fetcher(), hosts = (0..<30).map { "s\($0)" }
+        for _ in 1...2 {
+            let read = await Slow.read(hosts, fetcher)
+            XCTAssertEqual(read, 30)
+            XCTAssertEqual(Slow.most, 8)
+        }
+    }
+
+    func testOneSilentPageKeepsTheLimit() async {
+        let read = await Slow.read(["silent"] + (0..<100).map { "s\($0)" }, Slow.fetcher())
+        XCTAssertEqual(read, 100)
+        XCTAssertEqual(Slow.most, 8)
+    }
+
+    func testNoInternetStartsTheWholeQueue() async {
+        let fetcher = Slow.fetcher()
+        var read = await Slow.read((0..<30).map { "silent\($0)" }, fetcher)
+        XCTAssertEqual(read, 0)
+        XCTAssertEqual(Slow.asked, 30)
+        XCTAssertGreaterThan(Slow.most, 8, "the rest are not tried in turn")
+        read = await Slow.read((0..<30).map { "s\($0)" }, fetcher)
+        XCTAssertEqual(read, 30)
+        XCTAssertEqual(Slow.most, 8, "the limit is back")
+    }
+
+    func testEightSilentPagesLeaveTheRest() async throws {
+        let fetcher = Slow.fetcher()
+        async let silent = Slow.read((0..<8).map { "silent\($0)" }, fetcher)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let read = await Slow.read((0..<60).map { "late\($0)" }, fetcher, times: 2), unread = await silent
+        XCTAssertEqual(read, 60)
+        XCTAssertEqual(unread, 0)
+        XCTAssertGreaterThan(Slow.most, 8, "all start at once")
+        XCTAssertLessThanOrEqual(Slow.last, 8, "the limit is back for their second requests")
+    }
+
     func testPollingFollowedComponents() async throws {
         let fetcher = Stub.fetcher()
         Stub.bodies = ["/api/v2/summary.json": page3, "/uptime_showcase": #"{"values":[{"component":"a","thirty":99.5}],"timelines":{"a":{"days":[{"date":"2026-12-01","outages":{}}]}}}"#]

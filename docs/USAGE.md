@@ -40,7 +40,7 @@ Menu → Settings… (⌘,); Escape closes it. The window can be made taller; it
   - Keyboard: Tab into the list, arrows to move, Space to check a service or fold a group, Return to edit, Delete to delete, ⌘↑/↓ to move.
   - Deleted built-in pages stay deleted; pages added to the built-in list in later versions appear unchecked. The full list, with which pages publish uptime history: [SERVICES.md](SERVICES.md).
   - Import… / Export… save the whole configuration (services, groups, interval, network status settings) as JSON and load it back.
-- **Check status every**: 30 seconds to 15 minutes.
+- **Check status every**: 30 seconds to 15 minutes. Pages are read with up to 8 requests at once; the rest wait their turn.
 - **Launch at Login**.
 - **Show network status in the icon**, and the addresses to ping: see [Icon](#icon).
 - **Updates**: automatic checks and installs. Check for Updates… is in the menu.
