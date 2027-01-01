@@ -6,7 +6,7 @@ Manual `workflow_dispatch` runs without `release` build ad-hoc, skip notarizatio
 
 ## One-time: repository secrets
 
-`scripts/setup-github.sh` does all of this section but creating the Sparkle key: creates the tap repo, the environment, the tag ruleset and the tap deploy key, takes the Sparkle key from the login keychain (account `healthbar`; it stops if that key is not the one in `build.yml`), and copies the Developer ID and notarization secrets from the reLayout repo through a throwaway workflow there, all into the environment `release`. Push `build.yml` first, run the script before the next tag. Idempotent; `FORCE=1` re-creates existing secrets. The manual steps below are the fallback.
+`scripts/setup-github.sh` does all of this section but creating the Sparkle key: creates the tap repo, the environment, the tag ruleset and the tap deploy key, takes the Sparkle key from the login keychain (account `healthbar`; it stops if that key is not the one in `build.yml`), all into the environment `release`. The Developer ID and notarization secrets are set by hand; it names the missing ones. Push `build.yml` first, run the script before the next tag. Idempotent; `FORCE=1` re-creates the Sparkle and tap secrets. The manual steps below are the fallback.
 
 Settings, Environments, `release`, **Environment secrets**. Never repository-wide: any workflow on any branch could read them there. The environment takes runs from `v*` tags and `main` only, and each waits for the owner's approval. A ruleset keeps `v*` tags from being moved or deleted.
 
@@ -80,7 +80,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-The `build` job waits for approval: open the run, Review deployments, `release`, Approve. A pushed tag can't be moved or deleted: if the run fails for the code, fix it and tag the next version; `gh run rerun ID --failed` is for outages. Watch: `gh run watch`. Verify: `gh release view vX.Y.Z`. Rebuild an existing release from its tag (files replaced, notes kept):
+The `test` job refuses a tag that is not `vX.Y.Z` on a commit of `main`, so push `main` first, and writes the commit to the run's summary. The `build` job waits for approval: open the run, Review deployments, `release`, Approve. A pushed tag can't be moved or deleted: if the run fails for the code, fix it and tag the next version; `gh run rerun ID --failed` is for outages. Watch: `gh run watch`. Verify: `gh release view vX.Y.Z`. Rebuild an existing release from its tag (files replaced, notes kept):
 
 ```sh
 gh workflow run build.yml --ref main -f release=vX.Y.Z

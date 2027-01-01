@@ -33,10 +33,26 @@ env:
 jobs:
   test:
     runs-on: macos-latest
+    outputs:
+      sha: ${{ steps.tag.outputs.sha }}
     steps:
       # the tag ruleset locks v*, which covers neither V1 nor v1/x
       - if: env.RELEASE == 'true'
-        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }'
+        id: tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::not a release tag: $TAG"; exit 1; }
+          # the certificate is for commits of main only, whoever pushed the tag
+          # ls-remote also matches refs that only end like this: take the exact names, the commit of an annotated tag last
+          SHA="$(git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG" "refs/tags/$TAG^{}" |
+            awk -v t="refs/tags/$TAG" '$2 == t && !c {c = $1} $2 == t "^{}" {c = $1} END {print c}')"
+          [ -n "$SHA" ] || { echo "::error::no tag $TAG"; exit 1; }
+          STATUS="$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$SHA" --jq .status)"
+          [ "$STATUS" = behind ] || [ "$STATUS" = identical ] || { echo "::error::$TAG ($SHA) is not on main"; exit 1; }
+          echo "$TAG is $SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
@@ -52,8 +68,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          # full ref: a bare name would prefer a branch called like the tag
-          ref: ${{ inputs.release && format('refs/tags/{0}', inputs.release) || github.ref }}
+          ref: ${{ needs.test.outputs.sha || github.ref }}   # the commit that was checked, not the name again
           fetch-depth: 0          # build number = commit count
           persist-credentials: false   # steps pass the token explicitly
 

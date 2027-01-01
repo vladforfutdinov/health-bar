@@ -5,18 +5,16 @@
 #   - keeps every secret in that environment and deletes the repository-wide copies;
 #   - Sparkle EdDSA key (login keychain, account "healthbar", must match build.yml) -> SPARKLE_ED_PRIVATE_KEY;
 #   - tap deploy key (write) -> TAP_DEPLOY_KEY;
-#   - copies the Developer ID / notarization secrets from the reLayout repo via a throwaway
-#     workflow there (GitHub never returns secret values to the API, only a workflow can read them).
+#   - names the Developer ID and notarization secrets that are missing: GitHub never returns them, so they are set by hand.
 # Needs: gh logged in with repo + workflow scopes; the health-bar repo already on GitHub.
-# FORCE=1 re-creates secrets that already exist.
+# FORCE=1 re-creates the Sparkle and tap secrets that already exist.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 OWNER="${OWNER:-vladforfutdinov}"
 REPO="${REPO:-$OWNER/health-bar}"
 TAP="${TAP:-$OWNER/homebrew-healthbar}"
-SOURCE="${SOURCE:-$OWNER/reLayout}"
-COPIED=(DEVELOPER_ID_CERT_P12_BASE64 DEVELOPER_ID_CERT_PASSWORD AC_API_KEY_ID AC_API_ISSUER_ID AC_API_KEY_P8_BASE64)
+APPLE=(DEVELOPER_ID_CERT_P12_BASE64 DEVELOPER_ID_CERT_PASSWORD AC_API_KEY_ID AC_API_ISSUER_ID AC_API_KEY_P8_BASE64)
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
@@ -82,62 +80,16 @@ fi
 KEYS="$(gh repo deploy-key list -R "$TAP" --json title -q '[.[] | select(.title | startswith("healthbar-ci"))] | length')"
 [ "$KEYS" = 1 ] || echo "WARNING: $TAP has $KEYS healthbar-ci deploy keys; FORCE=1 leaves only a new one" >&2
 
-echo "== signing + notarization secrets from $SOURCE"
-missing=()
-for s in "${COPIED[@]}"; do has_secret "$s" || missing+=("$s"); done
-if [ ${#missing[@]} -eq 0 ]; then
-    echo "already set"
-else
-    BRANCH="hb-copy-secrets-$(date +%s)"
-    WF=".github/workflows/hb-copy-secrets.yml"
-    cleanup_source() {
-        git -C "$TMP/src" push -q origin --delete "$BRANCH" 2>/dev/null || true
-        gh secret delete HB_COPY_TOKEN -R "$SOURCE" || echo "WARNING: delete the secret HB_COPY_TOKEN in $SOURCE by hand, it is your gh token" >&2
-    }
-    trap 'cleanup_source; rm -rf "$TMP"' EXIT
-
-    gh secret set HB_COPY_TOKEN -R "$SOURCE" --body "$(gh auth token)"
-    git clone -q --depth 1 "https://github.com/$SOURCE.git" "$TMP/src"
-    git -C "$TMP/src" checkout -q -b "$BRANCH"
-    mkdir -p "$(dirname "$TMP/src/$WF")"
-    {
-        echo "name: hb-copy-secrets"
-        echo "on: { push: { branches: ['hb-copy-secrets-*'] } }"
-        echo "permissions: {}"
-        echo "jobs:"
-        echo "  copy:"
-        echo "    runs-on: ubuntu-latest"
-        echo "    steps:"
-        echo "      - env:"
-        echo "          GH_TOKEN: \${{ secrets.HB_COPY_TOKEN }}"
-        for s in "${missing[@]}"; do echo "          $s: \${{ secrets.$s }}"; done
-        echo "        run: |"
-        echo "          set -euo pipefail"
-        for s in "${missing[@]}"; do
-            echo "          [ -n \"\$$s\" ] || { echo \"::error::$s is empty in $SOURCE\"; exit 1; }"
-            echo "          printf '%s' \"\$$s\" | gh secret set $s -R $REPO --env release"
-        done
-    } > "$TMP/src/$WF"
-    git -C "$TMP/src" add "$WF"
-    git -C "$TMP/src" -c user.name="$OWNER" -c user.email="$OWNER@users.noreply.github.com" \
-        commit -q -m "tmp: copy secrets to $REPO"
-    git -C "$TMP/src" push -q origin "$BRANCH"
-
-    RUN=""
-    for _ in $(seq 1 30); do
-        RUN="$(gh run list -R "$SOURCE" --branch "$BRANCH" --json databaseId -q '.[0].databaseId')"
-        [ -n "$RUN" ] && break
-        sleep 2
-    done
-    [ -n "$RUN" ] || { echo "workflow run did not start" >&2; exit 1; }
-    gh run watch "$RUN" -R "$SOURCE" --exit-status >/dev/null
-    gh run delete "$RUN" -R "$SOURCE" >/dev/null 2>&1 || true
-fi
+echo "== signing + notarization secrets"
+IN_ENV="$(gh secret list -R "$REPO" --env release --json name -q '.[].name')"
+for s in "${APPLE[@]}"; do
+    has "$s" "$IN_ENV" || echo "$s is missing: set it by hand, see docs/RELEASING.md" >&2
+done
 
 echo "== repository-wide copies"
 IN_ENV="$(gh secret list -R "$REPO" --env release --json name -q '.[].name')"
 IN_REPO="$(gh secret list -R "$REPO" --json name -q '.[].name')"
-for s in "${COPIED[@]}" SPARKLE_ED_PRIVATE_KEY TAP_DEPLOY_KEY; do
+for s in "${APPLE[@]}" SPARKLE_ED_PRIVATE_KEY TAP_DEPLOY_KEY; do
     has "$s" "$IN_ENV" || { echo "$s is missing in release" >&2; exit 1; }
     if has "$s" "$IN_REPO"; then gh secret delete "$s" -R "$REPO"; fi
 done

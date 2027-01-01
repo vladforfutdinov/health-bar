@@ -274,6 +274,6 @@ Anyone able to push could ship an update to every user: all seven secrets were r
 - The feed is signed and the app requires it (Sparkle 2.11.2; 2.9 or later needed). 0.5.0 and older ignore the signature and update as before.
 - Secrets live in the environment `release`, behind the owner's approval. A rule on who may create tags was left out: the owner is the only collaborator, and a tag pushed by a workflow's own token starts no run.
 - GitHub's actions are pinned by commit, and only the `build` job may write to the repository.
-- Found in review: `ref: v0.5.0` checks out a branch of that name before the tag; the public key and the feed URL were repository variables, so a collaborator could have a clean release trust another key; the setup script would have replaced the Sparkle key on a Mac without it.
+- Found in review: `ref: v0.5.0` checks out a branch of that name before the tag; the public key and the feed URL were repository variables, so a collaborator could have a clean release trust another key; the setup script would have replaced the Sparkle key on a Mac without it. A release tag must be on a commit of `main`.
 - `SUSignedFeedFailureExpirationInterval` stays at Sparkle's 20 days, not 0 (never): 0 would strand every copy if the key were lost.
-- Left open: the Developer ID and notarization secrets are still repository-wide in reLayout.
+- reLayout held the same Developer ID and notarization secrets repository-wide; they move to an environment `release` there too. The setup script no longer copies them from it: a throwaway branch can't read that environment, which is the point.
