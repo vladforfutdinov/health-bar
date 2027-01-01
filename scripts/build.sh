@@ -19,7 +19,7 @@ if git describe --tags --exact-match >/dev/null 2>&1; then IS_RELEASE=1; else IS
 [ "${HEALTHBAR_RELEASE:-}" = "1" ] && IS_RELEASE=1
 [ "${HEALTHBAR_DEV:-}" = "1" ] && IS_RELEASE=0
 
-# Identity: env vars (CI repository variables) > scripts/identity.env (gitignored) > defaults.
+# Identity: env vars (CI: build.yml) > scripts/identity.env (gitignored) > defaults.
 if [ -f scripts/identity.env ]; then . scripts/identity.env; fi
 HEALTHBAR_BUNDLE_ID="${HEALTHBAR_BUNDLE_ID:-com.vladforfutdinov.healthbar}"
 HEALTHBAR_DISPLAY_NAME="${HEALTHBAR_DISPLAY_NAME:-HealthBar}"

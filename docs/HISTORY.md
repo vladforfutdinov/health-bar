@@ -266,3 +266,14 @@ All services used to be read at once. With the 124 of the catalog on a link slow
 - "No internet connection" needs every read to fail, which 8 at a time would take minutes without internet. So when a request times out and no other got an answer meanwhile, everything queued starts at once. Failing the queue instead was tried: eight dead pages at its head then made every live one unreachable, poll after poll.
 - The price: a dead page holds its place for 30 s. With 8 or more of them the live pages can show up to 30 s late, more when dead and live are mixed (30 among 90: 92 s), and with more than 8 services "No internet connection" comes after about a minute instead of 30 s. Nothing fails because of it.
 - The app itself in a macOS 27.3 VM, 125 services, 0.25 Mbit/s by `dnctl`: after launch the old build shows 104 services with problems, the new one 11, the same as on a fast link. With ports 80 and 443 and ping blocked it knows of the lost connection after 62 s. A minute of polling takes 26 KB for 6 services and 0.74 MB for 125, TLS included.
+
+## 2027-01-01-release-protection
+
+Anyone able to push could ship an update to every user: all seven secrets were repository-wide, so a workflow on any branch could read them, and the feed was unsigned.
+
+- The feed is signed and the app requires it (Sparkle 2.11.2; 2.9 or later needed). 0.5.0 and older ignore the signature and update as before.
+- Secrets live in the environment `release`, behind the owner's approval. A rule on who may create tags was left out: the owner is the only collaborator, and a tag pushed by a workflow's own token starts no run.
+- GitHub's actions are pinned by commit, and only the `build` job may write to the repository.
+- Found in review: `ref: v0.5.0` checks out a branch of that name before the tag; the public key and the feed URL were repository variables, so a collaborator could have a clean release trust another key; the setup script would have replaced the Sparkle key on a Mac without it.
+- `SUSignedFeedFailureExpirationInterval` stays at Sparkle's 20 days, not 0 (never): 0 would strand every copy if the key were lost.
+- Left open: the Developer ID and notarization secrets are still repository-wide in reLayout.

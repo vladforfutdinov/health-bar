@@ -20,9 +20,9 @@ if [ -z "${TAP_DEPLOY_KEY:-}" ]; then
     exit 0
 fi
 
-TAP_REPO="${HEALTHBAR_TAP_REPO:?set HEALTHBAR_TAP_REPO (repository variable) — see docs/RELEASING.md}"
-REPO_SLUG="${HEALTHBAR_REPO_SLUG:?set HEALTHBAR_REPO_SLUG (repository variable) — see docs/RELEASING.md}"
-BUNDLE_ID="${HEALTHBAR_BUNDLE_ID:?set HEALTHBAR_BUNDLE_ID (repository variable) — see docs/RELEASING.md}"
+TAP_REPO="${HEALTHBAR_TAP_REPO:?set HEALTHBAR_TAP_REPO — see .github/workflows/build.yml}"
+REPO_SLUG="${HEALTHBAR_REPO_SLUG:?set HEALTHBAR_REPO_SLUG — see .github/workflows/build.yml}"
+BUNDLE_ID="${HEALTHBAR_BUNDLE_ID:?set HEALTHBAR_BUNDLE_ID — see .github/workflows/build.yml}"
 
 SHA="$(shasum -a 256 "$DMG" | awk '{print $1}')"
 

@@ -6,9 +6,9 @@ Manual `workflow_dispatch` runs without `release` build ad-hoc, skip notarizatio
 
 ## One-time: repository secrets
 
-`scripts/setup-github.sh` does all of this section and the variables below: creates the tap repo, generates the Sparkle key pair (login keychain, account `healthbar`) and the tap deploy key, and copies the Developer ID and notarization secrets from the reLayout repo through a throwaway workflow there. Idempotent; `FORCE=1` re-creates existing secrets. The manual steps below are the fallback.
+`scripts/setup-github.sh` does all of this section but creating the Sparkle key: creates the tap repo, the environment, the tag ruleset and the tap deploy key, takes the Sparkle key from the login keychain (account `healthbar`; it stops if that key is not the one in `build.yml`), and copies the Developer ID and notarization secrets from the reLayout repo through a throwaway workflow there, all into the environment `release`. Push `build.yml` first, run the script before the next tag. Idempotent; `FORCE=1` re-creates existing secrets. The manual steps below are the fallback.
 
-Settings, Secrets and variables, Actions, **Secrets**.
+Settings, Environments, `release`, **Environment secrets**. Never repository-wide: any workflow on any branch could read them there. The environment takes runs from `v*` tags and `main` only, and each waits for the owner's approval. A ruleset keeps `v*` tags from being moved or deleted.
 
 ### Developer ID certificate
 
@@ -32,11 +32,12 @@ Generate a key pair dedicated to HealthBar (never reuse another app's). Installe
 
 ```sh
 WITH_SPARKLE=1 HEALTHBAR_FEED_URL=https://healthbar.forfutdinov.com/appcast.xml HEALTHBAR_SU_PUBLIC_KEY=x ./scripts/build.sh   # fetches the Sparkle tools into .sparkle/
-.sparkle/*/bin/generate_keys --account healthbar                          # creates the pair, prints the PUBLIC key
-.sparkle/*/bin/generate_keys --account healthbar -x sparkle_private.key   # exports the private key; the file contents are the secret
+. scripts/sparkle.env
+.sparkle/$SPARKLE_VERSION/bin/generate_keys --account healthbar                          # creates the pair, prints the PUBLIC key
+.sparkle/$SPARKLE_VERSION/bin/generate_keys --account healthbar -x sparkle_private.key   # exports the private key; the file contents are the secret
 ```
 
-- Variable `HEALTHBAR_SU_PUBLIC_KEY`: the public key (also in `scripts/identity.env` for local Sparkle builds).
+- `HEALTHBAR_SU_PUBLIC_KEY` in `build.yml`: the public key (also in `scripts/identity.env` for local Sparkle builds).
 - Secret `SPARKLE_ED_PRIVATE_KEY`: contents of `sparkle_private.key`. Delete the file afterwards.
 
 ### Homebrew tap
@@ -47,24 +48,22 @@ Create the public repo `vladforfutdinov/homebrew-healthbar` and add a write **de
 brew install --cask vladforfutdinov/healthbar/healthbar
 ```
 
-## Repository variables
+## Identity
 
-Settings, Secrets and variables, Actions, **Variables** (public values):
-
-| Variable | Value |
-|---|---|
-| `HEALTHBAR_BUNDLE_ID` | `com.vladforfutdinov.healthbar` (dev builds append `.debug`) |
-| `HEALTHBAR_DISPLAY_NAME` | `HealthBar` |
-| `HEALTHBAR_REPO_SLUG` | `vladforfutdinov/health-bar` (falls back to the building repo) |
-| `HEALTHBAR_FEED_URL` | `https://healthbar.forfutdinov.com/appcast.xml` |
-| `HEALTHBAR_SU_PUBLIC_KEY` | Sparkle public key from above |
-| `HEALTHBAR_TAP_REPO` | `vladforfutdinov/homebrew-healthbar` |
+Bundle id, name, feed URL, Sparkle public key and tap are in `env:` of `.github/workflows/build.yml`, not in repository variables: any collaborator could change those unseen, and every shipped copy trusts the feed URL and the key.
 
 `build.sh` fails a Sparkle release build when the feed URL or key is missing. For local builds with the same identity copy `scripts/identity.env.example` to `scripts/identity.env` (gitignored); environment variables win over it.
 
 ## Appcast hosting
 
-The `gh-pages` branch holds the site (`index.html`, `privacy.html`, `terms.html`, `style.css`) and `appcast.xml`; CI creates the branch on the first release and only touches `appcast.xml`. `https://healthbar.forfutdinov.com/` is the Cloudflare Worker in `packaging/feed-worker/`, which proxies the branch from raw.githubusercontent.com (60 s cache); deploy changes with `cd packaging/feed-worker && wrangler deploy`. After publishing, CI waits up to 10 minutes for the feed to list the new version and fails the release otherwise. The appcast and the cask follow only the latest release.
+The `gh-pages` branch holds the site (`index.html`, `privacy.html`, `terms.html`, `style.css`) and `appcast.xml`; CI creates the branch on the first release and only touches `appcast.xml`. `https://healthbar.forfutdinov.com/` is the Cloudflare Worker in `packaging/feed-worker/`, which proxies the branch from raw.githubusercontent.com (60 s cache); deploy changes with `cd packaging/feed-worker && wrangler deploy`. After publishing, CI waits up to 10 minutes for the feed to list the new version and fails the release otherwise. The appcast and the cask follow only the latest release. The feed is signed with the Sparkle key and the app refuses one that is not (`SURequireSignedFeed`). After 20 days of refusals Sparkle shows updates again, without notes and with the archive still checked, by its own signature or the Developer ID team: the way out if a bad feed was published. After any edit of `appcast.xml` by hand sign it again, from `main` with the Sparkle tools fetched (`HEALTHBAR_DEV=1 WITH_SPARKLE=1 scripts/build.sh`):
+
+```sh
+. scripts/sparkle.env
+git worktree add ../hb-pages gh-pages
+.sparkle/$SPARKLE_VERSION/bin/sign_update --account healthbar ../hb-pages/appcast.xml
+.sparkle/$SPARKLE_VERSION/bin/sign_update --verify --account healthbar ../hb-pages/appcast.xml
+```
 
 ## Release notes
 
@@ -81,7 +80,7 @@ git tag vX.Y.Z
 git push origin vX.Y.Z
 ```
 
-Watch: `gh run watch`. Verify: `gh release view vX.Y.Z`. Rebuild an existing release from its tag (files replaced, notes kept):
+The `build` job waits for approval: open the run, Review deployments, `release`, Approve. A pushed tag can't be moved or deleted: if the run fails for the code, fix it and tag the next version; `gh run rerun ID --failed` is for outages. Watch: `gh run watch`. Verify: `gh release view vX.Y.Z`. Rebuild an existing release from its tag (files replaced, notes kept):
 
 ```sh
 gh workflow run build.yml --ref main -f release=vX.Y.Z

@@ -36,5 +36,9 @@
     <string></string>
     <key>SUEnableAutomaticChecks</key>
     <true/>
+    <key>SUVerifyUpdateBeforeExtraction</key>
+    <true/>
+    <key>SURequireSignedFeed</key>
+    <true/>
 </dict>
 </plist>
